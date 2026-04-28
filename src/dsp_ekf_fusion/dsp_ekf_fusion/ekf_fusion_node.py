@@ -52,8 +52,8 @@ class MultiSensorEKF(Node):
         self.declare_parameter('odom_window_size', 30)
         self.declare_parameter('q_theta_min', 1e-6)
         self.declare_parameter('adaptive_blend_alpha', 0.15)
-        self.declare_parameter('confidence_ema_alpha', 0.2)
-        self.declare_parameter('lidar_confidence_cap', 0.85)
+        self.declare_parameter('confidence_ema_alpha', 0.35)
+        self.declare_parameter('lidar_confidence_cap', 1.0)
         self.declare_parameter('amcl_topic', '/amcl_pose')
         self.declare_parameter('lidar_base_noise', 0.10)
         self.declare_parameter('lidar_conf_threshold', 0.3)
@@ -181,15 +181,25 @@ class MultiSensorEKF(Node):
         total = len(msg.ranges)
         if total == 0:
             return
-        valid = sum(1 for v in msg.ranges
-                    if math.isfinite(v) and msg.range_min <= v <= msg.range_max)
+        valid_ranges = [v for v in msg.ranges if math.isfinite(v) and msg.range_min <= v <= msg.range_max]
+        valid = len(valid_ranges)
         self.scan_valid_ratio = valid / total
+
+        if valid > 0 and msg.range_max > msg.range_min:
+            mean_range_score = float(np.mean(valid_ranges) / msg.range_max)
+        else:
+            mean_range_score = 0.0
+
+        # Confidence is driven by both measurement density and how much free space the scan sees.
+        # This keeps the filter responsive in open space while still softening wall-adjacent noise.
+        scan_confidence = 0.65 * self.scan_valid_ratio + 0.35 * mean_range_score
+
         if self.scan_valid_ratio_ema == 0.0:
-            self.scan_valid_ratio_ema = self.scan_valid_ratio
+            self.scan_valid_ratio_ema = scan_confidence
         else:
             self.scan_valid_ratio_ema = (
                 (1.0 - self._confidence_ema_alpha) * self.scan_valid_ratio_ema
-                + self._confidence_ema_alpha * self.scan_valid_ratio
+                + self._confidence_ema_alpha * scan_confidence
             )
 
     def amcl_callback(self, msg: PoseWithCovarianceStamped) -> None:
