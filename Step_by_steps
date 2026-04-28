@@ -1,0 +1,446 @@
+# ROADMAP IMPLEMENTATION - DSP PROJECT
+## Multi-Sensor Fusion EKF trên TurtleBot 4 / ROS 2 Jazzy
+
+---
+
+## KẾ HOẠCH KHẨN CẤP 2 NGÀY
+
+Bạn đã cài được ROS 2, chạy được SLAM và Gazebo. Trong 2 ngày này không làm hết toàn bộ roadmap. Chỉ chốt 3 mục tiêu sau:
+
+1. Đọc được `/odom`, `/imu`, `/scan` và in ra tần số thực tế.
+2. Chạy được EKF baseline với state `[x, y, theta]`.
+3. Có ít nhất 1 so sánh trajectory giữa odom thô và EKF.
+
+### Ngày 1: sensor + EKF baseline
+
+#### Sáng
+- Kiểm tra các topic đang có bằng `ros2 topic list`.
+- Đo tần số từng sensor bằng `ros2 topic hz /odom`, `ros2 topic hz /imu`, `ros2 topic hz /scan`.
+- Ghi lại message structure của từng topic để biết field nào dùng được.
+
+#### Chiều
+- Tạo package ROS 2 Python riêng cho project nếu chưa có.
+- Viết node subscribe `/odom` và `/imu` trước.
+- Implement EKF tối thiểu:
+  - state vector `[x, y, theta]`
+  - predict từ odom
+  - update góc từ IMU
+  - covariance `P` và process noise `Q`
+- Chạy thử trên Gazebo và log state ra terminal hoặc file CSV.
+
+#### Kết quả cuối ngày 1
+- Có node chạy realtime.
+- Có state estimate thay đổi ổn định.
+- Có log dữ liệu đủ để vẽ plot.
+
+### Ngày 2: LiDAR + plot + báo cáo
+
+#### Sáng
+- Thêm `/scan` nếu còn thời gian.
+- Nếu map matching chưa kịp, dùng LiDAR ở mức mô phỏng confidence hoặc placeholder update.
+- Nếu LiDAR chưa ổn, giữ EKF baseline và ghi rõ giới hạn này trong báo cáo.
+
+#### Chiều
+- So sánh 3 đường:
+  - raw odom
+  - EKF output
+  - ground truth từ Gazebo nếu có
+- Vẽ ít nhất 2 hình:
+  - trajectory plot
+  - position error plot
+- Viết phần báo cáo ngắn:
+  - bài toán
+  - EKF model
+  - asynchronous fusion
+  - kết quả thử nghiệm
+
+#### Kết quả cuối ngày 2
+- Có demo chạy được.
+- Có hình và số liệu để nộp.
+- Có phần thuyết trình giải thích rõ vì sao cần EKF.
+
+---
+
+## THỨ TỰ ƯU TIÊN
+
+1. Bắt buộc: EKF baseline chạy được.
+2. Quan trọng: log và plot kết quả.
+3. Nếu còn thời gian: adaptive R cho LiDAR.
+4. Không ưu tiên: full adaptive cho cả 3 sensor hoặc Ch.VI quá sâu.
+
+---
+
+## LỆNH KIỂM TRA NHANH
+
+- `ros2 topic list`
+- `ros2 topic hz /odom`
+- `ros2 topic hz /imu`
+- `ros2 topic hz /scan`
+- `colcon build --symlink-install`
+
+---
+
+## TỔNG QUAN CÔNG VIỆC
+
+**Timeline:** 2 tuần (14 ngày)
+
+**Phân chia:**
+- **Week 1 (7 ngày):** Setup môi trường + SLAM + đọc sensors + EKF baseline
+- **Week 2 (7 ngày):** Adaptive filter + validation + báo cáo
+
+**Platform:**
+- Laptop: Ubuntu 22.04 + ROS 2 Jazzy
+- Robot: TurtleBot 4 (Raspberry Pi 4B, Ubuntu 24.04, ROS 2 Jazzy)
+
+---
+
+## PHASE 1: CÀI ĐẶT MÔI TRƯỜNG (Ngày 1)
+
+### 1.1. Cài ROS 2 Jazzy trên Laptop
+- Update system packages
+- Add ROS 2 APT repository
+- Install ROS 2 Jazzy Desktop (full)
+- Install development tools (colcon, rosdep)
+- Source ROS 2 setup script vào bashrc
+
+### 1.2. Cài TurtleBot 4 Packages
+- Install TurtleBot 4 simulator packages
+- Install Navigation2 stack
+- Install SLAM Toolbox
+- Install RViz2 visualization tools
+
+### 1.3. Cài Python Dependencies
+- Tạo Python virtual environment (optional)
+- Install NumPy, SciPy, Matplotlib
+- Install transforms3d cho quaternion handling
+- Install pandas cho data logging
+
+### 1.4. Tạo ROS 2 Workspace
+- Tạo workspace directory `~/dsp_ws/src`
+- Tạo package `dsp_ekf_fusion` với Python
+- Build workspace lần đầu
+- Source workspace vào bashrc
+
+**Deliverable Ngày 1:**
+- ✅ ROS 2 Jazzy environment hoạt động
+- ✅ TurtleBot 4 simulator cài đặt xong
+- ✅ Workspace `~/dsp_ws` sẵn sàng
+- ✅ Package skeleton tạo xong
+
+---
+
+## PHASE 2: GAZEBO SIMULATION + SLAM (Ngày 2-3)
+
+### 2.1. Test Gazebo Simulator (Ngày 2 sáng)
+- Launch Gazebo với TurtleBot 4 world
+- Kiểm tra topics có sẵn (`ros2 topic list`)
+- Verify 3 topics chính: `/odom`, `/imu`, `/scan`
+- Test teleop keyboard để điều khiển robot
+- Đo tần số từng topic bằng `ros2 topic hz`
+
+**Expected:**
+- `/odom`: ~62 Hz
+- `/imu`: ~200 Hz
+- `/scan`: ~5-6 Hz
+
+### 2.2. Chạy SLAM và Tạo Map (Ngày 2 chiều)
+- Launch SLAM Toolbox
+- Launch RViz để visualize mapping process
+- Điều khiển robot quét toàn bộ warehouse environment
+- Lưu map thành file `.yaml` + `.pgm`
+- Verify map quality (không có lỗ hổng, contour rõ ràng)
+
+**Deliverable:**
+- File `warehouse_map.yaml`
+- File `warehouse_map.pgm`
+
+### 2.3. Test Navigation với Map (Ngày 3)
+- Launch Navigation2 stack với map đã lưu
+- Set initial pose trong RViz (2D Pose Estimate)
+- Test navigation tới các điểm khác nhau (2D Nav Goal)
+- Verify robot tránh vật cản và đi đúng path
+- Record một trajectory vuông 5m×5m để test sau này
+
+**Deliverable Ngày 2-3:**
+- ✅ Map warehouse hoàn chỉnh
+- ✅ Navigation stack hoạt động
+- ✅ Hiểu rõ sensor data structure
+- ✅ Trajectory test data (rosbag optional)
+
+---
+
+## PHASE 3: ĐỌC VÀ PHÂN TÍCH SENSOR DATA (Ngày 4)
+
+### 3.1. Tạo Node Đọc Sensors
+- Viết ROS 2 node subscribe `/odom`, `/imu`, `/scan`
+- Extract data cần thiết từ mỗi message:
+  - Odom: linear velocity `v`, angular velocity `ω`, position `(x,y)`
+  - IMU: angular velocity `ω_imu`
+  - LiDAR: array of ranges (360 points)
+- Implement timer để report tần số mỗi giây
+- Log data ra terminal để verify
+
+### 3.2. Phân Tích Đặc Tính Sensor
+- Chạy robot trên smooth floor → đo noise baseline của encoder
+- Chạy robot trên carpet (nếu có trong sim) → đo encoder noise tăng
+- Robot đứng yên → đo IMU gyro bias drift
+- So sánh `ω_encoder` vs `ω_imu` → verify IMU chính xác hơn
+- LiDAR scan ở corridor → đo confidence thấp (featureless)
+- LiDAR scan ở góc phòng → đo confidence cao (feature-rich)
+
+### 3.3. Hiểu Asynchronous Timeline
+- Vẽ timeline thực tế của 3 sensors (spreadsheet hoặc matplotlib)
+- Confirm IMU arrive mỗi 5ms, encoder mỗi ~16ms, LiDAR mỗi ~182ms
+- Xác định: prediction step nào, update step nào
+- Thiết kế scheduler logic cho filter
+
+**Deliverable Ngày 4:**
+- ✅ Sensor reader node hoạt động
+- ✅ Hiểu noise characteristics: `R_enc`, `R_imu` baseline
+- ✅ Timeline diagram cho asynchronous fusion
+- ✅ Sensor data samples (optional: save ra CSV để offline analysis)
+
+---
+
+## PHASE 4: IMPLEMENT EKF BASELINE (Ngày 5-6)
+
+### 4.1. EKF Core Module (Ngày 5)
+- Implement state vector `[x, y, θ]`
+- Implement process model `f(x, u)` differential drive
+- Implement Jacobian `F_k` computation
+- Implement predict step: state + covariance
+- Verify predict step với synthetic data trước (unit test)
+
+**Module cần:**
+- `ekf_core.py`: class `ExtendedKalmanFilter`
+  - Method: `predict(u_k, dt)`
+  - Method: `update(z_k, H_k, R_k)`
+  - Method: `get_state()`, `get_covariance()`
+
+### 4.2. Measurement Models (Ngày 5 chiều)
+- Implement measurement matrix `H_imu` = [0, 0, 1]
+- Implement measurement matrix `H_lidar` = [[1,0,0], [0,1,0]]
+- Encoder KHÔNG có H matrix (nó là control input)
+- Set initial noise covariances:
+  - `Q` = diag([1e-6, 1e-6, 6.25e-6])
+  - `R_imu` = 1e-4
+  - `R_lidar` = (0.10)² × I₂
+
+### 4.3. Integrate EKF với ROS 2 (Ngày 6)
+- Tạo node `ekf_fusion_node.py`
+- Subscribe `/odom` → extract `u_k = [v, ω]` → trigger predict
+- Subscribe `/imu` → extract `ω_imu` → trigger update với `H_imu`
+- Subscribe `/scan` + `/map` → run map matching (placeholder) → trigger update với `H_lidar`
+- Publish estimated pose ra `/ekf_pose` (geometry_msgs/PoseStamped)
+- Publish covariance ra `/ekf_cov` để visualize uncertainty
+
+### 4.4. Test EKF Baseline
+- Chạy robot theo trajectory vuông 5m×5m
+- So sánh 3 poses:
+  - Ground truth từ Gazebo `/model/turtlebot4/pose`
+  - Raw odometry `/odom`
+  - EKF output `/ekf_pose`
+- Tính RMSE position và heading
+- Verify EKF tốt hơn raw odom ít nhất 20-30%
+
+**Deliverable Ngày 5-6:**
+- ✅ EKF core module tested
+- ✅ EKF ROS node chạy real-time
+- ✅ Baseline RMSE < 0.15m (without adaptation yet)
+- ✅ Visualization trong RViz (path comparison)
+
+---
+
+## PHASE 5: MAP MATCHING + CONFIDENCE (Ngày 7)
+
+### 5.1. LiDAR Map Matching
+- Load map từ file `.pgm` vào memory
+- Convert LiDAR `/scan` ra point cloud (polar → Cartesian)
+- Run ICP hoặc NDT matching giữa scan và map
+- Extract matched position `(x_match, y_match)`
+- **Hoặc đơn giản:** dùng AMCL output từ Nav2 stack
+
+### 5.2. Confidence Score Calculation
+- Compute scan residual error `ε_k` (mean point-to-map distance)
+- Normalize: `c_k = 1 - ε_k / ε_max`
+- Set threshold: `ε_max = 0.5m`
+- Test ở các vùng:
+  - Feature-rich (góc, cột) → `c_k > 0.7`
+  - Featureless (corridor dài) → `c_k < 0.3`
+
+### 5.3. Confidence-Weighted R_lidar
+- Implement adaptive `R_lidar(c_k) = σ²_base / c²_k`
+- Set `σ_base = 0.10m`
+- When `c_k < 0.3` → set `R_lidar = inf` (skip update)
+- Verify: khi robot vào corridor → filter ignore LiDAR, rely on odom
+
+**Deliverable Ngày 7:**
+- ✅ Map matching hoạt động (ICP hoặc dùng AMCL)
+- ✅ Confidence score realistic
+- ✅ Adaptive `R_lidar` theo confidence
+- ✅ Fallback logic tested (Ch.VI implemented)
+
+---
+
+## PHASE 6: ADAPTIVE FILTER (Ngày 8-9)
+
+### 6.1. Innovation-Based MLE (Ngày 8)
+- Implement sliding window cho innovation sequence
+- Window size: `N_enc = 30`, `N_imu = 30`, `N_lidar = 10`
+- Compute `R̂_k = (1/N) Σ ỹ_i ỹ_i^T - H P H^T`
+- Implement clipping: `R̂ ← max(R̂, R_min)`
+- Test với synthetic data trước (offline)
+
+### 6.2. Adaptive R cho Encoder và IMU (Ngày 8 chiều)
+- Integrate MLE vào filter loop
+- Trigger adaptation mỗi N samples
+- Log `R_enc` và `R_imu` theo thời gian
+- Test scenario: robot lên carpet → `R_enc` tăng gấp 2-3 lần
+
+### 6.3. Dual Adaptation cho LiDAR (Ngày 9)
+- Combine MLE và confidence-based:
+  - `R_lidar,k = α R̂_MLE + (1-α) R_conf`
+  - Set `α = 0.5`
+- Test: vào corridor → confidence drop → `R_lidar` tăng
+- Verify filter responsive nhưng không oscillate
+
+**Deliverable Ngày 8-9:**
+- ✅ Adaptive MLE implemented
+- ✅ `R_enc`, `R_imu`, `R_lidar` adapt real-time
+- ✅ Log data cho analysis (Ch.IV complete)
+- ✅ Compare adaptive vs fixed-R EKF
+
+---
+
+## PHASE 7: VALIDATION & TESTING (Ngày 10-11)
+
+### 7.1. Test Scenarios (Ngày 10)
+
+**Scenario 1: Nominal Operation**
+- Robot đi vuông 5m×5m trên smooth floor
+- All sensors hoạt động bình thường
+- Target: RMSE < 0.10m
+
+**Scenario 2: Encoder Degradation**
+- t=10s: inject noise vào `/odom` (multiply by 3)
+- Adaptive filter phải detect và tăng `R_enc`
+- Target: RMSE < 0.25m sau degradation
+
+**Scenario 3: LiDAR Failure**
+- t=20s–30s: robot vào corridor featureless
+- Confidence drop → `R_lidar → ∞` → skip LiDAR update
+- Filter rely encoder + IMU only
+- Target: position drift < 0.5m trong 10 giây
+
+**Scenario 4: IMU Bias Drift**
+- t=40s: add constant bias 0.05 rad/s vào `/imu`
+- Adaptive `R_imu` phải tăng
+- Target: heading error < 10°
+
+### 7.2. Metrics Collection (Ngày 10 chiều)
+- Record ground truth, raw odom, EKF output
+- Compute RMSE position: `√(1/K Σ ||estimate - truth||²)`
+- Compute RMSE heading: `√(1/K Σ (θ_est - θ_truth)²)`
+- Compute NIS statistic: `ỹ^T S^{-1} ỹ` → verify consistency
+- Plot covariance `P` evolution → check adaptation response time
+
+### 7.3. Baseline Comparisons (Ngày 11)
+- Run 3 filters in parallel:
+  1. Fixed-R EKF (no adaptation)
+  2. Adaptive EKF (proposed)
+  3. Dead-reckoning (odom only)
+- Record 50 runs với random initial conditions
+- Statistical test (t-test) để verify improvement significant
+
+**Deliverable Ngày 10-11:**
+- ✅ 4 test scenarios completed
+- ✅ Metrics: position RMSE, heading RMSE, NIS
+- ✅ Adaptive EKF beats fixed-R by >20%
+- ✅ Data plots: trajectory, error time-series, R evolution
+
+---
+
+## PHASE 8: BÁO CÁO & VISUALIZATION (Ngày 12-14)
+
+### 8.1. Tạo Plots cho Báo Cáo (Ngày 12)
+- **Trajectory plot:** ground truth vs EKF vs odom (3 paths overlay)
+- **Error time-series:** position error và heading error theo thời gian
+- **Covariance evolution:** `P_11, P_22, P_33` diagonal elements
+- **Adaptive R plot:** `R_enc, R_imu, R_lidar` theo thời gian
+- **Innovation plot:** innovation sequence và NIS statistic
+- **Scenario comparison:** 4 scenarios side-by-side bar chart (RMSE)
+
+### 8.2. Viết Báo Cáo (Ngày 13-14)
+- **Section 1:** Introduction & Problem Statement
+- **Section 2:** Ch.III - EKF formulation (equations, Jacobian)
+- **Section 3:** Ch.IV - Adaptive filter (innovation MLE, dual adaptation)
+- **Section 4:** Ch.VI - Map matching confidence (DOA analog, fallback)
+- **Section 5:** Implementation (ROS 2 architecture, asynchronous fusion)
+- **Section 6:** Results (4 scenarios, metrics, comparison tables)
+- **Section 7:** Discussion (limitations, future work)
+- **References:** 7 papers [1-7]
+
+### 8.3. Chuẩn Bị Presentation
+- Tạo slides (10-15 slides)
+- Demo video: robot navigate với EKF overlay trong RViz
+- Q&A preparation: justify Ch.VI mapping, tần số sensors
+
+**Deliverable Ngày 12-14:**
+- ✅ Báo cáo hoàn chỉnh (PDF)
+- ✅ Presentation slides
+- ✅ Demo video (2-3 phút)
+- ✅ Source code archived (GitHub optional)
+
+---
+
+## CHECKLIST TỔNG QUAN
+
+### Week 1
+- [ ] Ngày 1: Environment setup
+- [ ] Ngày 2-3: SLAM + map creation
+- [ ] Ngày 4: Sensor analysis
+- [ ] Ngày 5-6: EKF baseline
+- [ ] Ngày 7: Map matching + confidence
+
+### Week 2
+- [ ] Ngày 8-9: Adaptive filter
+- [ ] Ngày 10-11: Validation testing
+- [ ] Ngày 12: Visualization
+- [ ] Ngày 13-14: Report writing
+
+### Deliverables Cuối Cùng
+- [ ] Working ROS 2 package `dsp_ekf_fusion`
+- [ ] Warehouse map (`.yaml` + `.pgm`)
+- [ ] Test data (4 scenarios, 50 runs each)
+- [ ] Plots (trajectory, error, covariance, NIS)
+- [ ] Final report (PDF, ~10-15 pages)
+- [ ] Presentation slides
+- [ ] Demo video
+
+---
+
+## LƯU Ý QUAN TRỌNG
+
+**Version Mismatch:**
+- Laptop (Jazzy) ≠ Robot (Jazzy) → tránh trộn sai distro khi source môi trường
+- Solution: chạy tất cả trên Gazebo simulation (Jazzy) hoặc dùng rosbag bridge
+
+**Simplifications Allowed:**
+- Map matching: có thể dùng AMCL output thay vì implement ICP từ đầu
+- Ground truth: lấy từ Gazebo `/model/turtlebot4/pose` topic
+- Initial pose: set manually trong RViz, không cần auto-initialization
+
+**Priorities nếu thiếu thời gian:**
+1. **MUST HAVE:** EKF baseline + asynchronous fusion (Ch.III)
+2. **SHOULD HAVE:** Adaptive R for LiDAR (Ch.IV partial)
+3. **NICE TO HAVE:** Full adaptive MLE cho cả 3 sensors (Ch.IV complete)
+4. **OPTIONAL:** Ch.VI DOA mapping (có thể justify bằng lý thuyết)
+
+**Backup Plan:**
+- Nếu TurtleBot 4 simulator có vấn đề → dùng TurtleBot 3 (dễ hơn, stable hơn)
+- Nếu SLAM không hoạt động → dùng pre-built map từ examples
+- Nếu adaptive filter quá phức tạp → chỉ demo confidence-weighted LiDAR
+
+---
+
+**BẮT ĐẦU:** Ngày 1 chiều nay - cài environment!

@@ -1,0 +1,17 @@
+[0.694s] Invoking command in '/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion': PYTHONPATH=/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/build --no-deps symlink_data
+[0.952s] running develop
+[1.111s] running egg_info
+[1.127s] writing dsp_ekf_fusion.egg-info/PKG-INFO
+[1.128s] writing dependency_links to dsp_ekf_fusion.egg-info/dependency_links.txt
+[1.128s] writing entry points to dsp_ekf_fusion.egg-info/entry_points.txt
+[1.128s] writing requirements to dsp_ekf_fusion.egg-info/requires.txt
+[1.128s] writing top-level names to dsp_ekf_fusion.egg-info/top_level.txt
+[1.161s] reading manifest file 'dsp_ekf_fusion.egg-info/SOURCES.txt'
+[1.162s] writing manifest file 'dsp_ekf_fusion.egg-info/SOURCES.txt'
+[1.179s] running build_ext
+[1.179s] Creating /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/python3.12/site-packages/dsp-ekf-fusion.egg-link (link to .)
+[1.180s] Installing ekf_fusion_node script to /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/dsp_ekf_fusion
+[1.180s] 
+[1.180s] Installed /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion
+[1.180s] running symlink_data
+[1.206s] Invoked command in '/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion' returned '0': PYTHONPATH=/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/build --no-deps symlink_data

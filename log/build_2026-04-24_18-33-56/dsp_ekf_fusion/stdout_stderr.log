@@ -1,0 +1,24 @@
+running develop
+running egg_info
+creating dsp_ekf_fusion.egg-info
+writing dsp_ekf_fusion.egg-info/PKG-INFO
+writing dependency_links to dsp_ekf_fusion.egg-info/dependency_links.txt
+writing entry points to dsp_ekf_fusion.egg-info/entry_points.txt
+writing requirements to dsp_ekf_fusion.egg-info/requires.txt
+writing top-level names to dsp_ekf_fusion.egg-info/top_level.txt
+writing manifest file 'dsp_ekf_fusion.egg-info/SOURCES.txt'
+reading manifest file 'dsp_ekf_fusion.egg-info/SOURCES.txt'
+writing manifest file 'dsp_ekf_fusion.egg-info/SOURCES.txt'
+running build_ext
+Creating /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/python3.12/site-packages/dsp-ekf-fusion.egg-link (link to .)
+Installing ekf_fusion_node script to /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/dsp_ekf_fusion
+
+Installed /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion
+running symlink_data
+creating /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/share/ament_index
+creating /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/share/ament_index/resource_index
+creating /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/share/ament_index/resource_index/packages
+symbolically linking /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/resource/dsp_ekf_fusion -> /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/share/ament_index/resource_index/packages
+symbolically linking /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/package.xml -> /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/share/dsp_ekf_fusion
+creating /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/share/dsp_ekf_fusion/launch
+symbolically linking /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/launch/ekf_fusion.launch.py -> /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/share/dsp_ekf_fusion/launch

@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ros2 node *)",
+      "Read(//home/longnp54/turtlebot4_ws/install/**)",
+      "Bash(ros2 pkg *)"
+    ]
+  }
+}

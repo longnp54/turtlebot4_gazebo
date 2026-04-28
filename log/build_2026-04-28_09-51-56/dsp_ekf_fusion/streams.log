@@ -1,0 +1,22 @@
+[0.737s] Invoking command in '/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/src/dsp_ekf_fusion': PYTHONPATH=/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../../build/dsp_ekf_fusion build --build-base /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/build install --record /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/install.log --single-version-externally-managed install_data
+[0.924s] running egg_info
+[0.939s] writing ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/PKG-INFO
+[0.939s] writing dependency_links to ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/dependency_links.txt
+[0.939s] writing entry points to ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/entry_points.txt
+[0.939s] writing requirements to ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/requires.txt
+[0.939s] writing top-level names to ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/top_level.txt
+[0.969s] reading manifest file '../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/SOURCES.txt'
+[0.970s] writing manifest file '../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/SOURCES.txt'
+[0.970s] running build
+[0.970s] running build_py
+[0.970s] running install
+[0.975s] running install_lib
+[0.990s] running install_data
+[0.990s] copying launch/ekf_fusion.launch.py -> /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/share/dsp_ekf_fusion/launch
+[0.990s] running install_egg_info
+[1.006s] removing '/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/python3.12/site-packages/dsp_ekf_fusion-0.1.0-py3.12.egg-info' (and everything under it)
+[1.006s] Copying ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info to /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/python3.12/site-packages/dsp_ekf_fusion-0.1.0-py3.12.egg-info
+[1.007s] running install_scripts
+[1.105s] Installing ekf_fusion_node script to /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/dsp_ekf_fusion
+[1.106s] writing list of installed files to '/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/install.log'
+[1.125s] Invoked command in '/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/src/dsp_ekf_fusion' returned '0': PYTHONPATH=/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../../build/dsp_ekf_fusion build --build-base /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/build install --record /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/install.log --single-version-externally-managed install_data

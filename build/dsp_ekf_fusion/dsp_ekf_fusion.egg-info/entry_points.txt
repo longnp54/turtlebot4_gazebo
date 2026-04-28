@@ -1,0 +1,2 @@
+[console_scripts]
+ekf_fusion_node = dsp_ekf_fusion.ekf_fusion_node:main

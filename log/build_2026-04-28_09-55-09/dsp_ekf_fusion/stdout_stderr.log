@@ -1,0 +1,20 @@
+running egg_info
+writing ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/PKG-INFO
+writing dependency_links to ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/dependency_links.txt
+writing entry points to ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/entry_points.txt
+writing requirements to ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/requires.txt
+writing top-level names to ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/top_level.txt
+reading manifest file '../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/SOURCES.txt'
+writing manifest file '../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info/SOURCES.txt'
+running build
+running build_py
+running install
+running install_lib
+running install_data
+copying launch/ekf_fusion.launch.py -> /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/share/dsp_ekf_fusion/launch
+running install_egg_info
+removing '/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/python3.12/site-packages/dsp_ekf_fusion-0.1.0-py3.12.egg-info' (and everything under it)
+Copying ../../build/dsp_ekf_fusion/dsp_ekf_fusion.egg-info to /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/python3.12/site-packages/dsp_ekf_fusion-0.1.0-py3.12.egg-info
+running install_scripts
+Installing ekf_fusion_node script to /home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/install/dsp_ekf_fusion/lib/dsp_ekf_fusion
+writing list of installed files to '/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/dsp_ekf_fusion/install.log'

@@ -1,0 +1,7 @@
+Metadata-Version: 2.1
+Name: dsp-ekf-fusion
+Version: 0.1.0
+Summary: Multi-sensor fusion EKF baseline for TurtleBot 4 navigation.
+Maintainer: Copilot
+Maintainer-email: user@example.com
+License: Apache-2.0
