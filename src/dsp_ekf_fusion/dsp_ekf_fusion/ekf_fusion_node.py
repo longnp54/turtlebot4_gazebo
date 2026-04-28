@@ -51,6 +51,9 @@ class MultiSensorEKF(Node):
         self.declare_parameter('imu_r_min', 1e-6)
         self.declare_parameter('odom_window_size', 30)
         self.declare_parameter('q_theta_min', 1e-6)
+        self.declare_parameter('adaptive_blend_alpha', 0.15)
+        self.declare_parameter('confidence_ema_alpha', 0.2)
+        self.declare_parameter('lidar_confidence_cap', 0.85)
         self.declare_parameter('amcl_topic', '/amcl_pose')
         self.declare_parameter('lidar_base_noise', 0.10)
         self.declare_parameter('lidar_conf_threshold', 0.3)
@@ -74,6 +77,7 @@ class MultiSensorEKF(Node):
         self.imu_heading_estimate = self.state[2]
         self.last_imu_omega: float = 0.0
         self.scan_valid_ratio = 0.0
+        self.scan_valid_ratio_ema = 0.0
 
         imu_window = int(self.get_parameter('imu_window_size').value)
         self.imu_r_min = float(self.get_parameter('imu_r_min').value)
@@ -82,6 +86,9 @@ class MultiSensorEKF(Node):
         odom_window = int(self.get_parameter('odom_window_size').value)
         self._q_theta_nominal = float(self.get_parameter('process_noise_theta').value) ** 2
         self._q_theta_min = float(self.get_parameter('q_theta_min').value)
+        self._adaptive_blend_alpha = float(self.get_parameter('adaptive_blend_alpha').value)
+        self._confidence_ema_alpha = float(self.get_parameter('confidence_ema_alpha').value)
+        self._lidar_confidence_cap = float(self.get_parameter('lidar_confidence_cap').value)
         self.odom_discrepancy_buffer: deque[float] = deque(maxlen=odom_window)
 
         # Path giới hạn số điểm để tránh tăng RAM vô hạn
@@ -147,8 +154,10 @@ class MultiSensorEKF(Node):
                 np.fromiter(self.odom_discrepancy_buffer, dtype=float,
                             count=self.odom_discrepancy_buffer.maxlen) ** 2
             ))
-            self.process_noise[2, 2] = max(
-                max(q_adaptive, self._q_theta_nominal), self._q_theta_min
+            q_target = max(max(q_adaptive, self._q_theta_nominal), self._q_theta_min)
+            self.process_noise[2, 2] = (
+                (1.0 - self._adaptive_blend_alpha) * float(self.process_noise[2, 2])
+                + self._adaptive_blend_alpha * q_target
             )
 
         self.predict(float(msg.twist.twist.linear.x), omega_enc, dt)
@@ -175,11 +184,23 @@ class MultiSensorEKF(Node):
         valid = sum(1 for v in msg.ranges
                     if math.isfinite(v) and msg.range_min <= v <= msg.range_max)
         self.scan_valid_ratio = valid / total
+        if self.scan_valid_ratio_ema == 0.0:
+            self.scan_valid_ratio_ema = self.scan_valid_ratio
+        else:
+            self.scan_valid_ratio_ema = (
+                (1.0 - self._confidence_ema_alpha) * self.scan_valid_ratio_ema
+                + self._confidence_ema_alpha * self.scan_valid_ratio
+            )
 
     def amcl_callback(self, msg: PoseWithCovarianceStamped) -> None:
-        c = self.scan_valid_ratio
+        # Ch.VI Fallback Logic: confidence-based LiDAR update
+        c = min(self.scan_valid_ratio_ema, self._lidar_confidence_cap)
+        
+        # c_k < 0.3 → ignore LiDAR (predict-only mode)
         if c < self._lidar_conf_threshold:
-            return  # scan quá kém → bỏ qua update
+            self.get_logger().warn(f'LiDAR confidence {c:.2f} < threshold {self._lidar_conf_threshold} → skip update')
+            return
+        
         x_meas = float(msg.pose.pose.position.x)
         y_meas = float(msg.pose.pose.position.y)
         self.update_position(x_meas, y_meas, c)
@@ -209,7 +230,11 @@ class MultiSensorEKF(Node):
             r_mle = float(np.mean(np.fromiter(
                 self.imu_innovation_buffer, dtype=float, count=self.imu_innovation_buffer.maxlen
             ) ** 2)) - hph
-            self.imu_heading_noise = max(r_mle, self.imu_r_min)
+            r_target = max(r_mle, self.imu_r_min)
+            self.imu_heading_noise = (
+                (1.0 - self._adaptive_blend_alpha) * float(self.imu_heading_noise)
+                + self._adaptive_blend_alpha * r_target
+            )
 
         s = float((_H_IMU @ self.covariance @ _H_IMU.T)[0, 0]) + self.imu_heading_noise
         k = (self.covariance @ _H_IMU.T) / s          # (3,1)
@@ -218,7 +243,9 @@ class MultiSensorEKF(Node):
         self.covariance = (_I3 - k @ _H_IMU) @ self.covariance
 
     def update_position(self, x_meas: float, y_meas: float, confidence: float) -> None:
-        # R_lidar = base_noise / c² — confidence cao → R nhỏ → tin LiDAR nhiều hơn
+        # Ch.VI Map-Matching Confidence: R_lidar = σ²_base / c²
+        # High confidence (c > 0.7) → small R (trust LiDAR)
+        # Low confidence (c < 0.3) → large R (filtered by amcl_callback)
         r = self._lidar_base_noise / (confidence ** 2)
         R = np.diag([r, r])
 
