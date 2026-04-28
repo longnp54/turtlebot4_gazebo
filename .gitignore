@@ -1,0 +1,13 @@
+# ROS 2 build artifacts
+build/
+log/
+
+# Python compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDE folders
+.vscode/
+.idea/
+.claude
