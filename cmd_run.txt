@@ -19,3 +19,10 @@ ros2 topic echo /ekf_pose --once
 
 colcon build --packages-select dsp_ekf_fusion && source install/setup.bash
 
+cd ~/Documents/ROS/Projects/dsp_ekf_fusion_ws
+source /opt/ros/jazzy/setup.bash
+source ~/turtlebot4_ws/install/setup.bash
+source install/setup.bash
+export ROS_DOMAIN_ID=0
+
+ros2 launch dsp_ekf_fusion ekf_fusion.launch.py nav2:=true

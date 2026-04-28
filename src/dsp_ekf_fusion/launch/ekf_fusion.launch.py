@@ -19,7 +19,9 @@ ARGUMENTS = [
                           choices=['true', 'false']),
     DeclareLaunchArgument('slam', default_value='true',
                           choices=['true', 'false']),
-    DeclareLaunchArgument('nav2', default_value='false',
+    DeclareLaunchArgument('nav2', default_value='true',
+                          choices=['true', 'false']),
+    DeclareLaunchArgument('localization', default_value='true',
                           choices=['true', 'false']),
     DeclareLaunchArgument('namespace', default_value=''),
     DeclareLaunchArgument('odom_topic', default_value='/odom'),
@@ -45,6 +47,7 @@ def generate_launch_description():
             ('rviz', LaunchConfiguration('rviz')),
             ('slam', LaunchConfiguration('slam')),
             ('nav2', LaunchConfiguration('nav2')),
+            ('localization', LaunchConfiguration('localization')),
             ('gui', LaunchConfiguration('gui')),
         ]
     )
