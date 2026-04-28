@@ -1,7 +1,7 @@
 # ROS 2 build artifacts
 build/
 log/
-
+install/ 
 # Python compiled files
 __pycache__/
 *.py[cod]
