@@ -1,9 +1,12 @@
+import os
+
 from ament_index_python.packages import get_package_share_directory
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription,
+                             SetEnvironmentVariable)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import EnvironmentVariable, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 
 
@@ -12,7 +15,6 @@ ARGUMENTS = [
                           choices=['standard', 'lite'],
                           description='TurtleBot4 model'),
     DeclareLaunchArgument('world', default_value='maze',
-                          choices=['maze', 'warehouse_imu'],
                           description='Gazebo world to load'),
     DeclareLaunchArgument('gui', default_value='false',
                           choices=['true', 'false']),
@@ -69,6 +71,15 @@ def generate_launch_description():
     pkg_dsp = get_package_share_directory('dsp_ekf_fusion')
     pkg_tb4_gz_bringup = get_package_share_directory('turtlebot4_gz_bringup')
 
+    # Prepend our worlds dir so Gazebo finds maze.sdf / warehouse_imu.sdf here first
+    gz_resource_path = SetEnvironmentVariable(
+        name='GZ_SIM_RESOURCE_PATH',
+        value=[
+            os.path.join(pkg_dsp, 'worlds'), ':',
+            EnvironmentVariable('GZ_SIM_RESOURCE_PATH', default_value=''),
+        ],
+    )
+
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution([pkg_tb4_gz_bringup, 'launch', 'turtlebot4_gz.launch.py'])
@@ -81,6 +92,24 @@ def generate_launch_description():
             ('nav2', LaunchConfiguration('nav2')),
             ('gui', LaunchConfiguration('gui')),
         ]
+    )
+
+    imu_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name='imu_bridge',
+        output='screen',
+        parameters=[{'use_sim_time': True}],
+        arguments=[[
+            '/world/', LaunchConfiguration('world'),
+            '/model/turtlebot4/link/imu_link/sensor/imu/imu',
+            '@sensor_msgs/msg/Imu[gz.msgs.IMU',
+        ]],
+        remappings=[(
+            ['/world/', LaunchConfiguration('world'),
+             '/model/turtlebot4/link/imu_link/sensor/imu/imu'],
+            '/imu',
+        )],
     )
 
     ekf_node = Node(
@@ -98,6 +127,8 @@ def generate_launch_description():
     )
 
     ld = LaunchDescription(ARGUMENTS)
+    ld.add_action(gz_resource_path)
     ld.add_action(gazebo)
+    ld.add_action(imu_bridge)
     ld.add_action(ekf_node)
     return ld
