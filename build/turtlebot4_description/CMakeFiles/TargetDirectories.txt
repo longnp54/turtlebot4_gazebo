@@ -1,9 +1,0 @@
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_description/CMakeFiles/uninstall.dir
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_description/CMakeFiles/turtlebot4_description_uninstall.dir
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_description/CMakeFiles/test.dir
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_description/CMakeFiles/edit_cache.dir
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_description/CMakeFiles/rebuild_cache.dir
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_description/CMakeFiles/list_install_components.dir
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_description/CMakeFiles/install.dir
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_description/CMakeFiles/install/local.dir
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_description/CMakeFiles/install/strip.dir

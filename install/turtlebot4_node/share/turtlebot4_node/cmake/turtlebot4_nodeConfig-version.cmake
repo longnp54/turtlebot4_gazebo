@@ -1,1 +1,0 @@
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_node/ament_cmake_core/turtlebot4_nodeConfig-version.cmake

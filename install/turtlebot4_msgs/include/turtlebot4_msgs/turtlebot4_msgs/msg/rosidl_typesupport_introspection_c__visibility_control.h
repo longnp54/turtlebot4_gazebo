@@ -1,1 +1,0 @@
-/home/longnp54/Documents/ROS/Projects/dsp_ekf_fusion_ws/build/turtlebot4_msgs/rosidl_typesupport_introspection_c/turtlebot4_msgs/msg/rosidl_typesupport_introspection_c__visibility_control.h
