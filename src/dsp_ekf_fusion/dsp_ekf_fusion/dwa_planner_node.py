@@ -23,13 +23,18 @@ class DWAPlannerNode(Node):
         self.declare_parameter('control_rate_hz', 10.0)
         self.declare_parameter('lookahead_distance', 0.50)
         self.declare_parameter('goal_tolerance', 0.20)
-        self.declare_parameter('v_max', 0.30)
-        self.declare_parameter('w_max', 1.0)
+        self.declare_parameter('v_max', 1.0)
+        self.declare_parameter('w_max', 2.0)
         self.declare_parameter('trajectory_horizon', 2.0)
-        self.declare_parameter('collision_horizon', 0.8)
+        self.declare_parameter('collision_horizon', 1)
         self.declare_parameter('trajectory_dt', 0.1)
         self.declare_parameter('treat_unknown_as_free', True)
         self.declare_parameter('use_stamped_vel', True)
+        # With gradient inflation (100=wall, 50=edge of radius), 70 ≈ blocks within
+        # 60% of inflation_radius (~0.15 m for 0.25 m radius) — fits robot footprint.
+        self.declare_parameter('collision_cost_threshold', 70)
+        # If heading error to target > this threshold, gate v_max to 0 (rotate-only)
+        self.declare_parameter('align_heading_threshold_deg', 25.0)
 
         self._path: Path | None = None
         self._pose: PoseWithCovarianceStamped | None = None
@@ -91,7 +96,17 @@ class DWAPlannerNode(Node):
 
         v_max = float(self.get_parameter('v_max').value)
         w_max = float(self.get_parameter('w_max').value)
-        v_samples = np.linspace(0.0, v_max, 6)
+
+        # Gate forward velocity when heading error is too large — rotate first, then move
+        align_threshold = math.radians(float(self.get_parameter('align_heading_threshold_deg').value))
+        tx, ty = target
+        pose_x = float(self._pose.pose.pose.position.x)
+        pose_y = float(self._pose.pose.pose.position.y)
+        target_angle = math.atan2(ty - pose_y, tx - pose_x)
+        heading_diff = abs(self._wrap_angle(target_angle - self._yaw_from_pose(self._pose)))
+        effective_v_max = v_max if heading_diff <= align_threshold else 0.0
+
+        v_samples = np.linspace(0.0, effective_v_max, 6)
         w_samples = np.linspace(-w_max, w_max, 21)
 
         best_score = float('inf')
@@ -202,11 +217,10 @@ class DWAPlannerNode(Node):
         if row < 0 or col < 0 or row >= grid.info.height or col >= grid.info.width:
             return True
         value = int(grid.data[row * grid.info.width + col])
-        if value >= 50:
-            return True
         if value < 0:
             return not bool(self.get_parameter('treat_unknown_as_free').value)
-        return False
+        threshold = int(self.get_parameter('collision_cost_threshold').value)
+        return value >= threshold
 
     def _yaw_from_pose(self, msg: PoseWithCovarianceStamped) -> float:
         q = msg.pose.pose.orientation

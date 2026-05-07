@@ -30,10 +30,13 @@ class AStarPlannerNode(Node):
         self.declare_parameter('path_topic', '/planned_path')
         # Only replan when robot moves at least this far from the previous replan start
         self.declare_parameter('replan_distance_threshold', 0.30)
+        # Force immediate replan when robot deviates this far from the current path
+        self.declare_parameter('path_deviation_threshold', 0.35)
 
         self._grid_msg: OccupancyGrid | None = None
         self._start_pose: PoseWithCovarianceStamped | None = None
         self._goal_pose: PoseStamped | None = None
+        self._current_path: Path | None = None
         self._last_replan_x: float = float('nan')
         self._last_replan_y: float = float('nan')
 
@@ -55,6 +58,20 @@ class AStarPlannerNode(Node):
             return
         x = msg.pose.pose.position.x
         y = msg.pose.pose.position.y
+
+        # Immediate replan if robot has deviated too far from the current path
+        if self._current_path is not None:
+            deviation = self._distance_to_path(x, y, self._current_path)
+            dev_threshold = float(self.get_parameter('path_deviation_threshold').value)
+            if deviation > dev_threshold:
+                self.get_logger().info(
+                    f'Path deviation {deviation:.2f} m > {dev_threshold:.2f} m — forcing replan.',
+                    throttle_duration_sec=1.0,
+                )
+                self._last_replan_x = float('nan')
+                self._try_plan()
+                return
+
         threshold = float(self.get_parameter('replan_distance_threshold').value)
         dist = math.hypot(x - self._last_replan_x, y - self._last_replan_y)
         if not math.isnan(self._last_replan_x) and dist < threshold:
@@ -74,6 +91,7 @@ class AStarPlannerNode(Node):
         path = self._plan_path(self._grid_msg, self._start_pose, self._goal_pose)
         if path is not None:
             self.get_logger().info('Path planned successfully')
+            self._current_path = path
             self._publisher.publish(path)
             self._last_replan_x = self._start_pose.pose.pose.position.x
             self._last_replan_y = self._start_pose.pose.pose.position.y
@@ -256,6 +274,15 @@ class AStarPlannerNode(Node):
         origin = grid_msg.info.origin.position
         resolution = float(grid_msg.info.resolution)
         return origin.x + (cell.col + 0.5) * resolution, origin.y + (cell.row + 0.5) * resolution
+
+    def _distance_to_path(self, x: float, y: float, path: Path) -> float:
+        """Return the distance from (x, y) to the nearest waypoint on the path."""
+        min_dist = float('inf')
+        for pose in path.poses:
+            d = math.hypot(float(pose.pose.position.x) - x, float(pose.pose.position.y) - y)
+            if d < min_dist:
+                min_dist = d
+        return min_dist
 
 
 def main(args=None) -> None:

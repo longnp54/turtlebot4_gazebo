@@ -95,6 +95,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
+            'inflation_radius_m': 0.40,
         }],
     )
 
@@ -115,6 +116,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
+            'collision_cost_threshold': 75,
         }],
     )
 

@@ -50,7 +50,10 @@ class OccupancyGridNode(Node):
         radius_m = float(self.get_parameter('inflation_radius_m').value)
         radius_cells = max(1, int(math.ceil(radius_m / resolution)))
 
-        inflated = occupied.copy()
+        # Gradient cost map: actual obstacle=100, inflation zone=50..99, free=0
+        cost_map = np.zeros((height, width), dtype=np.int16)
+        cost_map[occupied] = 100
+
         occupied_cells = np.argwhere(occupied)
         for row, col in occupied_cells:
             row_min = max(0, row - radius_cells)
@@ -59,22 +62,25 @@ class OccupancyGridNode(Node):
             col_max = min(width - 1, col + radius_cells)
             for r in range(row_min, row_max + 1):
                 for c in range(col_min, col_max + 1):
-                    if (r - row) ** 2 + (c - col) ** 2 <= radius_cells ** 2:
-                        inflated[r, c] = True
+                    dist_sq = (r - row) ** 2 + (c - col) ** 2
+                    if dist_sq <= radius_cells ** 2:
+                        dist = math.sqrt(dist_sq)
+                        # 100 at obstacle surface → 50 at radius edge
+                        cell_cost = max(50, int(100 - 50 * dist / radius_cells))
+                        if cost_map[r, c] < cell_cost:
+                            cost_map[r, c] = cell_cost
 
         result = OccupancyGrid()
         result.header = msg.header
         result.info = msg.info
-        result.data = []
+        flat_cost = cost_map.reshape(-1)
         flat_unknown = unknown.reshape(-1)
-        flat_inflated = inflated.reshape(-1)
+        result.data = []
         for idx in range(height * width):
             if flat_unknown[idx]:
                 result.data.append(-1)
-            elif flat_inflated[idx]:
-                result.data.append(100)
             else:
-                result.data.append(0)
+                result.data.append(int(flat_cost[idx]))
         return result
 
 
