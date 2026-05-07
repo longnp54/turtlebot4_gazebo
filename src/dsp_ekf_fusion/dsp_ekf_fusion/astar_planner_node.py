@@ -197,7 +197,7 @@ class AStarPlannerNode(Node):
         if cell.row < 0 or cell.col < 0 or cell.row >= data.shape[0] or cell.col >= data.shape[1]:
             return False
         value = int(data[cell.row, cell.col])
-        return 0 <= value < 50
+        return value < 50  # Allow free (0) and unknown (-1), block occupied (>=50)
 
     def _world_to_grid(self, x: float, y: float, grid_msg: OccupancyGrid) -> GridPoint | None:
         origin = grid_msg.info.origin.position
