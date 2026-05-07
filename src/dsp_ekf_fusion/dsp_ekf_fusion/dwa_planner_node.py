@@ -26,6 +26,7 @@ class DWAPlannerNode(Node):
         self.declare_parameter('v_max', 0.30)
         self.declare_parameter('w_max', 1.0)
         self.declare_parameter('trajectory_horizon', 2.0)
+        self.declare_parameter('collision_horizon', 0.8)
         self.declare_parameter('trajectory_dt', 0.1)
         self.declare_parameter('treat_unknown_as_free', True)
         self.declare_parameter('use_stamped_vel', True)
@@ -108,11 +109,16 @@ class DWAPlannerNode(Node):
                     best_v = float(v)
                     best_w = float(w)
 
-        # Recovery: if every trajectory collides, rotate in place to find a clear direction
+        # Recovery: if every trajectory collides, rotate toward target
         if all_collide:
             self.get_logger().warn('All trajectories blocked — rotating for recovery.', throttle_duration_sec=1.0)
+            tx, ty = target
+            dx = tx - float(self._pose.pose.pose.position.x)
+            dy = ty - float(self._pose.pose.pose.position.y)
+            angle_to_target = math.atan2(dy, dx)
+            angle_diff = self._wrap_angle(angle_to_target - self._yaw_from_pose(self._pose))
             cmd.linear.x = 0.0
-            cmd.angular.z = w_max * 0.6
+            cmd.angular.z = math.copysign(w_max * 0.5, angle_diff)
             self._publish_cmd(cmd)
             return
 
@@ -139,15 +145,25 @@ class DWAPlannerNode(Node):
         pose_x = float(self._pose.pose.pose.position.x)
         pose_y = float(self._pose.pose.pose.position.y)
         lookahead = float(self.get_parameter('lookahead_distance').value)
-        for pose in self._path.poses:
-            dx = float(pose.pose.position.x) - pose_x
-            dy = float(pose.pose.position.y) - pose_y
+
+        # Find the closest waypoint on the path to the robot's current position
+        closest_idx = 0
+        min_d = float('inf')
+        for i, p in enumerate(self._path.poses):
+            d = math.hypot(float(p.pose.position.x) - pose_x, float(p.pose.position.y) - pose_y)
+            if d < min_d:
+                min_d = d
+                closest_idx = i
+
+        # From the closest waypoint, advance until distance >= lookahead
+        for i in range(closest_idx, len(self._path.poses)):
+            dx = float(self._path.poses[i].pose.position.x) - pose_x
+            dy = float(self._path.poses[i].pose.position.y) - pose_y
             if math.hypot(dx, dy) >= lookahead:
-                return float(pose.pose.position.x), float(pose.pose.position.y)
-        if self._path.poses:
-            last = self._path.poses[-1]
-            return float(last.pose.position.x), float(last.pose.position.y)
-        return None
+                return float(self._path.poses[i].pose.position.x), float(self._path.poses[i].pose.position.y)
+
+        last = self._path.poses[-1]
+        return float(last.pose.position.x), float(last.pose.position.y)
 
     def _score_trajectory(self, v: float, w: float, target: tuple[float, float]) -> float:
         """Score a (v, w) trajectory. Lower is better. Returns inf if collision."""
@@ -157,26 +173,24 @@ class DWAPlannerNode(Node):
         yaw = self._yaw_from_pose(self._pose)
         dt = float(self.get_parameter('trajectory_dt').value)
         horizon = float(self.get_parameter('trajectory_horizon').value)
+        collision_horizon = float(self.get_parameter('collision_horizon').value)
         steps = max(1, int(horizon / dt))
+        collision_steps = max(1, int(collision_horizon / dt))
 
-        min_dist = math.hypot(target[0] - x, target[1] - y)
-
-        for _ in range(steps):
+        for i in range(steps):
             x += v * math.cos(yaw) * dt
             y += v * math.sin(yaw) * dt
             yaw = self._wrap_angle(yaw + w * dt)
-            if self._grid is not None and self._is_occupied(self._grid, x, y):
+            # Only check collision within collision_horizon — avoids freezing near walls
+            if i < collision_steps and self._grid is not None and self._is_occupied(self._grid, x, y):
                 return float('inf')
-            d = math.hypot(target[0] - x, target[1] - y)
-            if d < min_dist:
-                min_dist = d
 
-        # Heading error at trajectory endpoint relative to target direction
+        # Score by final distance to target (not min — prevents circular trajectories)
+        final_dist = math.hypot(target[0] - x, target[1] - y)
         target_heading = math.atan2(target[1] - y, target[0] - x)
         heading_error = abs(self._wrap_angle(target_heading - yaw))
 
-        # 5× distance (primary), 2× heading, -1× speed incentive
-        return 5.0 * min_dist + 2.0 * heading_error - 1.0 * v
+        return 5.0 * final_dist + 2.0 * heading_error - 1.0 * v
 
     def _is_occupied(self, grid: OccupancyGrid, x: float, y: float) -> bool:
         origin = grid.info.origin.position
