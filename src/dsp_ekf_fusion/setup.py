@@ -10,6 +10,7 @@ setup(
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/launch', ['launch/ekf_fusion.launch.py']),
+        ('share/' + package_name + '/config', ['config/controller.yaml']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -23,6 +24,7 @@ setup(
             'occupancy_grid_node = dsp_ekf_fusion.occupancy_grid_node:main',
             'astar_planner_node = dsp_ekf_fusion.astar_planner_node:main',
             'dwa_planner_node = dsp_ekf_fusion.dwa_planner_node:main',
+            'goal_handler_node = dsp_ekf_fusion.goal_handler_node:main',
         ],
     },
 )

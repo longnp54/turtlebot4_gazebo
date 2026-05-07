@@ -17,7 +17,7 @@ class OccupancyGridNode(Node):
 
         self.declare_parameter('map_topic', '/map')
         self.declare_parameter('inflated_topic', '/occupancy_grid_inflated')
-        self.declare_parameter('inflation_radius_m', 0.10)
+        self.declare_parameter('inflation_radius_m', 0.05)
 
         self._publisher = self.create_publisher(
             OccupancyGrid,

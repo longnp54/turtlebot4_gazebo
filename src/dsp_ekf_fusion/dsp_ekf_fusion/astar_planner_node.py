@@ -42,24 +42,38 @@ class AStarPlannerNode(Node):
         self.get_logger().info('astar_planner_node started.')
 
     def grid_callback(self, msg: OccupancyGrid) -> None:
+        self.get_logger().info('Received grid message')
         self._grid_msg = msg
         self._try_plan()
 
     def start_callback(self, msg: PoseWithCovarianceStamped) -> None:
+        self.get_logger().info('Received start pose')
         self._start_pose = msg
         self._try_plan()
 
     def goal_callback(self, msg: PoseStamped) -> None:
+        self.get_logger().info('Received goal pose')
         self._goal_pose = msg
         self._try_plan()
 
     def _try_plan(self) -> None:
-        if self._grid_msg is None or self._start_pose is None or self._goal_pose is None:
+        if self._grid_msg is None:
+            self.get_logger().info('Waiting for grid message')
+            return
+        if self._start_pose is None:
+            self.get_logger().info('Waiting for start pose')
+            return
+        if self._goal_pose is None:
+            self.get_logger().info('Waiting for goal pose')
             return
 
+        self.get_logger().info('Planning path...')
         path = self._plan_path(self._grid_msg, self._start_pose, self._goal_pose)
         if path is not None:
+            self.get_logger().info('Path planned successfully')
             self._publisher.publish(path)
+        else:
+            self.get_logger().warn('Failed to plan path')
 
     def _plan_path(
         self,

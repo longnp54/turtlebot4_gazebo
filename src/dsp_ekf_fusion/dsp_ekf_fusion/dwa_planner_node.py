@@ -7,7 +7,7 @@ import math
 import numpy as np
 
 import rclpy
-from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
+from geometry_msgs.msg import PoseWithCovarianceStamped, Twist, TwistStamped
 from nav_msgs.msg import OccupancyGrid, Path
 from rclpy.node import Node
 
@@ -21,17 +21,26 @@ class DWAPlannerNode(Node):
         self.declare_parameter('grid_topic', '/occupancy_grid_inflated')
         self.declare_parameter('cmd_topic', '/cmd_vel')
         self.declare_parameter('control_rate_hz', 10.0)
-        self.declare_parameter('lookahead_distance', 0.30)
-        self.declare_parameter('v_max', 0.30)
+        self.declare_parameter('lookahead_distance', 0.50)
+        self.declare_parameter('goal_tolerance', 0.20)
+        self.declare_parameter('v_max', 0.5)
         self.declare_parameter('w_max', 1.0)
-        self.declare_parameter('trajectory_horizon', 2.0)
+        self.declare_parameter('trajectory_horizon', 4.0)
         self.declare_parameter('trajectory_dt', 0.1)
+        self.declare_parameter('treat_unknown_as_free', True)
+        self.declare_parameter('use_stamped_vel', True)
 
         self._path: Path | None = None
         self._pose: PoseWithCovarianceStamped | None = None
         self._grid: OccupancyGrid | None = None
 
-        self._publisher = self.create_publisher(Twist, self.get_parameter('cmd_topic').value, 10)
+        cmd_topic = self.get_parameter('cmd_topic').value
+        self._use_stamped = bool(self.get_parameter('use_stamped_vel').value)
+        if self._use_stamped:
+            self._cmd_publisher = self.create_publisher(TwistStamped, cmd_topic, 10)
+        else:
+            self._cmd_publisher = self.create_publisher(Twist, cmd_topic, 10)
+
         self.create_subscription(Path, self.get_parameter('path_topic').value, self.path_callback, 10)
         self.create_subscription(PoseWithCovarianceStamped, self.get_parameter('pose_topic').value, self.pose_callback, 10)
         self.create_subscription(OccupancyGrid, self.get_parameter('grid_topic').value, self.grid_callback, 10)
@@ -41,6 +50,7 @@ class DWAPlannerNode(Node):
         self.get_logger().info('dwa_planner_node started.')
 
     def path_callback(self, msg: Path) -> None:
+        self.get_logger().info('Received planned path')
         self._path = msg
 
     def pose_callback(self, msg: PoseWithCovarianceStamped) -> None:
@@ -51,13 +61,30 @@ class DWAPlannerNode(Node):
 
     def control_loop(self) -> None:
         cmd = Twist()
-        if self._path is None or self._pose is None:
-            self._publisher.publish(cmd)
+        if self._path is None:
+            self.get_logger().info('No path received', throttle_duration_sec=2.0)
+            self._publish_cmd(cmd)
             return
+        if self._pose is None:
+            self.get_logger().info('No pose received', throttle_duration_sec=2.0)
+            self._publish_cmd(cmd)
+            return
+
+        # Check if goal is reached
+        if self._path.poses:
+            goal = self._path.poses[-1]
+            dx = float(goal.pose.position.x) - float(self._pose.pose.pose.position.x)
+            dy = float(goal.pose.position.y) - float(self._pose.pose.pose.position.y)
+            if math.hypot(dx, dy) < float(self.get_parameter('goal_tolerance').value):
+                self.get_logger().info('Goal reached, stopping.')
+                self._path = None
+                self._publish_cmd(cmd)
+                return
 
         target = self._select_target_point()
         if target is None:
-            self._publisher.publish(cmd)
+            self.get_logger().info('No target point selected', throttle_duration_sec=2.0)
+            self._publish_cmd(cmd)
             return
 
         best_score = float('inf')
@@ -75,7 +102,18 @@ class DWAPlannerNode(Node):
 
         cmd.linear.x = best_v
         cmd.angular.z = best_w
-        self._publisher.publish(cmd)
+        self.get_logger().info(f'Publishing cmd_vel: v={best_v:.2f}, w={best_w:.2f}')
+        self._publish_cmd(cmd)
+
+    def _publish_cmd(self, twist: Twist) -> None:
+        if self._use_stamped:
+            stamped = TwistStamped()
+            stamped.header.stamp = self.get_clock().now().to_msg()
+            stamped.header.frame_id = 'base_link'
+            stamped.twist = twist
+            self._cmd_publisher.publish(stamped)
+        else:
+            self._cmd_publisher.publish(twist)
 
     def _select_target_point(self) -> tuple[float, float] | None:
         assert self._path is not None and self._pose is not None
@@ -115,7 +153,7 @@ class DWAPlannerNode(Node):
         target_heading = math.atan2(target_dy, target_dx)
         heading_error = abs(self._wrap_angle(target_heading - yaw))
         distance_error = math.hypot(target_dx, target_dy)
-        velocity_reward = float(self.get_parameter('v_max').value) - v
+        velocity_reward = v
         return 2.0 * heading_error + 1.0 * distance_error - 0.5 * velocity_reward + collision_penalty
 
     def _is_occupied(self, grid: OccupancyGrid, x: float, y: float) -> bool:
@@ -128,7 +166,11 @@ class DWAPlannerNode(Node):
         if row < 0 or col < 0 or row >= grid.info.height or col >= grid.info.width:
             return True
         value = int(grid.data[row * grid.info.width + col])
-        return value < 0 or value >= 50
+        if value >= 50:
+            return True
+        if value < 0:
+            return not bool(self.get_parameter('treat_unknown_as_free').value)
+        return False
 
     def _yaw_from_pose(self, msg: PoseWithCovarianceStamped) -> float:
         q = msg.pose.pose.orientation

@@ -6,6 +6,8 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 
+import os
+
 
 ARGUMENTS = [
     DeclareLaunchArgument('model', default_value='standard',
@@ -36,6 +38,8 @@ for pose_element in ['x', 'y', 'z', 'yaw']:
 
 def generate_launch_description():
     pkg_tb4_gz_bringup = get_package_share_directory('turtlebot4_gz_bringup')
+    pkg_dsp = get_package_share_directory('dsp_ekf_fusion')
+    config_file = os.path.join(pkg_dsp, 'config', 'controller.yaml')
 
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -114,11 +118,32 @@ def generate_launch_description():
         }],
     )
 
+    goal_handler_node = Node(
+        package='dsp_ekf_fusion',
+        executable='goal_handler_node',
+        name='goal_handler_node',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+        }],
+    )
+
     ld = LaunchDescription(ARGUMENTS)
     ld.add_action(gazebo)
     ld.add_action(imu_bridge)
+    goal_handler_node = Node(
+        package='dsp_ekf_fusion',
+        executable='goal_handler_node',
+        name='goal_handler_node',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+        }],
+    )
+
     ld.add_action(occupancy_grid_node)
     ld.add_action(astar_planner_node)
     ld.add_action(dwa_planner_node)
+    ld.add_action(goal_handler_node)
     ld.add_action(ekf_node)
     return ld
