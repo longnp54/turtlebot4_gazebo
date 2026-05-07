@@ -19,9 +19,9 @@ ARGUMENTS = [
                           choices=['true', 'false']),
     DeclareLaunchArgument('slam', default_value='true',
                           choices=['true', 'false']),
-    DeclareLaunchArgument('nav2', default_value='true',
+        DeclareLaunchArgument('nav2', default_value='false',
                           choices=['true', 'false']),
-    DeclareLaunchArgument('localization', default_value='true',
+        DeclareLaunchArgument('localization', default_value='false',
                           choices=['true', 'false']),
     DeclareLaunchArgument('namespace', default_value=''),
     DeclareLaunchArgument('odom_topic', default_value='/odom'),
@@ -84,8 +84,41 @@ def generate_launch_description():
         }],
     )
 
+    occupancy_grid_node = Node(
+        package='dsp_ekf_fusion',
+        executable='occupancy_grid_node',
+        name='occupancy_grid_node',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+        }],
+    )
+
+    astar_planner_node = Node(
+        package='dsp_ekf_fusion',
+        executable='astar_planner_node',
+        name='astar_planner_node',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+        }],
+    )
+
+    dwa_planner_node = Node(
+        package='dsp_ekf_fusion',
+        executable='dwa_planner_node',
+        name='dwa_planner_node',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+        }],
+    )
+
     ld = LaunchDescription(ARGUMENTS)
     ld.add_action(gazebo)
     ld.add_action(imu_bridge)
+    ld.add_action(occupancy_grid_node)
+    ld.add_action(astar_planner_node)
+    ld.add_action(dwa_planner_node)
     ld.add_action(ekf_node)
     return ld

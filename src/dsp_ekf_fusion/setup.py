@@ -20,6 +20,9 @@ setup(
     entry_points={
         'console_scripts': [
             'ekf_fusion_node = dsp_ekf_fusion.ekf_fusion_node:main',
+            'occupancy_grid_node = dsp_ekf_fusion.occupancy_grid_node:main',
+            'astar_planner_node = dsp_ekf_fusion.astar_planner_node:main',
+            'dwa_planner_node = dsp_ekf_fusion.dwa_planner_node:main',
         ],
     },
 )

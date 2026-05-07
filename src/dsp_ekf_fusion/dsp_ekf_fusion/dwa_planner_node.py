@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+import rclpy
+from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
+from nav_msgs.msg import OccupancyGrid, Path
+from rclpy.node import Node
+
+
+class DWAPlannerNode(Node):
+    def __init__(self) -> None:
+        super().__init__('dwa_planner_node')
+
+        self.declare_parameter('path_topic', '/planned_path')
+        self.declare_parameter('pose_topic', '/ekf_pose')
+        self.declare_parameter('grid_topic', '/occupancy_grid_inflated')
+        self.declare_parameter('cmd_topic', '/cmd_vel')
+        self.declare_parameter('control_rate_hz', 10.0)
+        self.declare_parameter('lookahead_distance', 0.30)
+        self.declare_parameter('v_max', 0.30)
+        self.declare_parameter('w_max', 1.0)
+        self.declare_parameter('trajectory_horizon', 2.0)
+        self.declare_parameter('trajectory_dt', 0.1)
+
+        self._path: Path | None = None
+        self._pose: PoseWithCovarianceStamped | None = None
+        self._grid: OccupancyGrid | None = None
+
+        self._publisher = self.create_publisher(Twist, self.get_parameter('cmd_topic').value, 10)
+        self.create_subscription(Path, self.get_parameter('path_topic').value, self.path_callback, 10)
+        self.create_subscription(PoseWithCovarianceStamped, self.get_parameter('pose_topic').value, self.pose_callback, 10)
+        self.create_subscription(OccupancyGrid, self.get_parameter('grid_topic').value, self.grid_callback, 10)
+
+        timer_period = 1.0 / float(self.get_parameter('control_rate_hz').value)
+        self.create_timer(timer_period, self.control_loop)
+        self.get_logger().info('dwa_planner_node started.')
+
+    def path_callback(self, msg: Path) -> None:
+        self._path = msg
+
+    def pose_callback(self, msg: PoseWithCovarianceStamped) -> None:
+        self._pose = msg
+
+    def grid_callback(self, msg: OccupancyGrid) -> None:
+        self._grid = msg
+
+    def control_loop(self) -> None:
+        cmd = Twist()
+        if self._path is None or self._pose is None:
+            self._publisher.publish(cmd)
+            return
+
+        target = self._select_target_point()
+        if target is None:
+            self._publisher.publish(cmd)
+            return
+
+        best_score = float('inf')
+        best_v = 0.0
+        best_w = 0.0
+        v_samples = np.linspace(0.0, float(self.get_parameter('v_max').value), 6)
+        w_samples = np.linspace(-float(self.get_parameter('w_max').value), float(self.get_parameter('w_max').value), 11)
+        for v in v_samples:
+            for w in w_samples:
+                score = self._score_trajectory(float(v), float(w), target)
+                if score < best_score:
+                    best_score = score
+                    best_v = float(v)
+                    best_w = float(w)
+
+        cmd.linear.x = best_v
+        cmd.angular.z = best_w
+        self._publisher.publish(cmd)
+
+    def _select_target_point(self) -> tuple[float, float] | None:
+        assert self._path is not None and self._pose is not None
+        pose_x = float(self._pose.pose.pose.position.x)
+        pose_y = float(self._pose.pose.pose.position.y)
+        lookahead = float(self.get_parameter('lookahead_distance').value)
+        for pose in self._path.poses:
+            dx = float(pose.pose.position.x) - pose_x
+            dy = float(pose.pose.position.y) - pose_y
+            if math.hypot(dx, dy) >= lookahead:
+                return float(pose.pose.position.x), float(pose.pose.position.y)
+        if self._path.poses:
+            last = self._path.poses[-1]
+            return float(last.pose.position.x), float(last.pose.position.y)
+        return None
+
+    def _score_trajectory(self, v: float, w: float, target: tuple[float, float]) -> float:
+        assert self._pose is not None
+        x = float(self._pose.pose.pose.position.x)
+        y = float(self._pose.pose.pose.position.y)
+        yaw = self._yaw_from_pose(self._pose)
+        dt = float(self.get_parameter('trajectory_dt').value)
+        horizon = float(self.get_parameter('trajectory_horizon').value)
+        steps = max(1, int(horizon / dt))
+        collision_penalty = 0.0
+
+        for _ in range(steps):
+            x += v * math.cos(yaw) * dt
+            y += v * math.sin(yaw) * dt
+            yaw = self._wrap_angle(yaw + w * dt)
+            if self._grid is not None and self._is_occupied(self._grid, x, y):
+                collision_penalty = 1000.0
+                break
+
+        target_dx = target[0] - x
+        target_dy = target[1] - y
+        target_heading = math.atan2(target_dy, target_dx)
+        heading_error = abs(self._wrap_angle(target_heading - yaw))
+        distance_error = math.hypot(target_dx, target_dy)
+        velocity_reward = float(self.get_parameter('v_max').value) - v
+        return 2.0 * heading_error + 1.0 * distance_error - 0.5 * velocity_reward + collision_penalty
+
+    def _is_occupied(self, grid: OccupancyGrid, x: float, y: float) -> bool:
+        origin = grid.info.origin.position
+        resolution = float(grid.info.resolution)
+        if resolution <= 0.0:
+            return True
+        col = int(math.floor((x - origin.x) / resolution))
+        row = int(math.floor((y - origin.y) / resolution))
+        if row < 0 or col < 0 or row >= grid.info.height or col >= grid.info.width:
+            return True
+        value = int(grid.data[row * grid.info.width + col])
+        return value < 0 or value >= 50
+
+    def _yaw_from_pose(self, msg: PoseWithCovarianceStamped) -> float:
+        q = msg.pose.pose.orientation
+        siny_cosp = 2.0 * (q.w * q.z + q.x * q.y)
+        cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
+        return math.atan2(siny_cosp, cosy_cosp)
+
+    @staticmethod
+    def _wrap_angle(angle: float) -> float:
+        return math.atan2(math.sin(angle), math.cos(angle))
+
+
+def main(args=None) -> None:
+    rclpy.init(args=args)
+    node = DWAPlannerNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()

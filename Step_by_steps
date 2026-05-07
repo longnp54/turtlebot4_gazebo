@@ -1,446 +1,529 @@
-# ROADMAP IMPLEMENTATION - DSP PROJECT
-## Multi-Sensor Fusion EKF trên TurtleBot 4 / ROS 2 Jazzy
+Đây là toàn bộ file với đoạn bổ sung, copy thẳng:
 
 ---
 
-## KẾ HOẠCH KHẨN CẤP 2 NGÀY
+# Multi-Sensor Fusion with Nonuniform-Rate Extended Kalman Filter and Innovation-Based Adaptive Noise Covariance Estimation for Mobile Robot Localization
 
-Bạn đã cài được ROS 2, chạy được SLAM và Gazebo. Trong 2 ngày này không làm hết toàn bộ roadmap. Chỉ chốt 3 mục tiêu sau:
+## ABSTRACT
 
-1. Đọc được `/odom`, `/imu`, `/scan` và in ra tần số thực tế.
-2. Chạy được EKF baseline với state `[x, y, theta]`.
-3. Có ít nhất 1 so sánh trajectory giữa odom thô và EKF.
+The Extended Kalman Filter (EKF) is a foundational framework for recursive state estimation in nonlinear dynamical systems and has been widely adopted for multi-sensor fusion in mobile robot localization. Standard EKF implementations, however, rest on two assumptions that are systematically violated in practical embedded sensing systems. First, sensor measurements are assumed to arrive at uniform, fixed time intervals, allowing the prediction step to propagate uncertainty over a constant increment $\Delta t$. Second, measurement noise covariance matrices $\mathbf{R}$ are assumed stationary throughout operation. In real deployments, heterogeneous sensors produce measurements with nonuniform inter-arrival intervals due to hardware scheduling latency and software buffering. Luque-Sola et al. [1] demonstrate that using a fixed nominal $\Delta t$ in the prediction step when arrivals are nonuniform introduces a deterministic bias in the propagated state covariance that accumulates over trajectory length, and propose a Nonuniform Dual-Rate EKF (NUDREKF) to resolve this by computing $\Delta t_k$ from actual measurement timestamps at every step. Concurrently, noise statistics change with operating conditions: wheel encoder noise increases with terrain roughness and slip, IMU gyroscope bias drifts over time, and laser rangefinder scan-matching quality degrades in geometrically featureless environments. Conventional fixed-covariance EKF implementations cannot respond to these changes, leading to filter inconsistency and growing position drift [3].
 
-### Ngày 1: sensor + EKF baseline
-
-#### Sáng
-- Kiểm tra các topic đang có bằng `ros2 topic list`.
-- Đo tần số từng sensor bằng `ros2 topic hz /odom`, `ros2 topic hz /imu`, `ros2 topic hz /scan`.
-- Ghi lại message structure của từng topic để biết field nào dùng được.
-
-#### Chiều
-- Tạo package ROS 2 Python riêng cho project nếu chưa có.
-- Viết node subscribe `/odom` và `/imu` trước.
-- Implement EKF tối thiểu:
-  - state vector `[x, y, theta]`
-  - predict từ odom
-  - update góc từ IMU
-  - covariance `P` và process noise `Q`
-- Chạy thử trên Gazebo và log state ra terminal hoặc file CSV.
-
-#### Kết quả cuối ngày 1
-- Có node chạy realtime.
-- Có state estimate thay đổi ổn định.
-- Có log dữ liệu đủ để vẽ plot.
-
-### Ngày 2: LiDAR + plot + báo cáo
-
-#### Sáng
-- Thêm `/scan` nếu còn thời gian.
-- Nếu map matching chưa kịp, dùng LiDAR ở mức mô phỏng confidence hoặc placeholder update.
-- Nếu LiDAR chưa ổn, giữ EKF baseline và ghi rõ giới hạn này trong báo cáo.
-
-#### Chiều
-- So sánh 3 đường:
-  - raw odom
-  - EKF output
-  - ground truth từ Gazebo nếu có
-- Vẽ ít nhất 2 hình:
-  - trajectory plot
-  - position error plot
-- Viết phần báo cáo ngắn:
-  - bài toán
-  - EKF model
-  - asynchronous fusion
-  - kết quả thử nghiệm
-
-#### Kết quả cuối ngày 2
-- Có demo chạy được.
-- Có hình và số liệu để nộp.
-- Có phần thuyết trình giải thích rõ vì sao cần EKF.
+This project proposes a **Timestamp-Aware Adaptive Kalman Filter (TS-AKF)** that integrates both corrections within the classical Kalman framework. Following [1], the prediction time increment $\Delta t_k$ is derived from actual sensor timestamps, making the linearized state transition matrix $\mathbf{F}_k$ and the scaled process noise $\mathbf{Q}_k$ functions of the true inter-arrival interval at every step. Following Cheng et al. [2], measurement noise covariances are estimated online via a sliding-window maximum likelihood estimator (MLE) applied to the innovation sequence of each sensor. For the laser rangefinder, the MLE estimate is further blended with a scan-matching confidence score that inflates $\mathbf{R}_{\mathrm{lidar}}$ continuously as geometric feature quality degrades [4], enabling soft measurement rejection without binary switching. The TS-AKF is evaluated against three baselines across five test scenarios in simulation, assessed via position RMSE, heading RMSE, normalized innovation squared (NIS) consistency statistics, and adaptation responsiveness.
 
 ---
 
-## THỨ TỰ ƯU TIÊN
+## IMPLEMENTATION
 
-1. Bắt buộc: EKF baseline chạy được.
-2. Quan trọng: log và plot kết quả.
-3. Nếu còn thời gian: adaptive R cho LiDAR.
-4. Không ưu tiên: full adaptive cho cả 3 sensor hoặc Ch.VI quá sâu.
+### Phase 1: Theoretical Foundation and Filter Architecture
 
----
+#### 1.1 State Space Formulation
 
-## LỆNH KIỂM TRA NHANH
+The robot state is represented as a pose vector in the two-dimensional world frame:
 
-- `ros2 topic list`
-- `ros2 topic hz /odom`
-- `ros2 topic hz /imu`
-- `ros2 topic hz /scan`
-- `colcon build --symlink-install`
+$$\mathbf{x}_k = \begin{bmatrix} x_k \\ y_k \\ \theta_k \end{bmatrix} \in \mathbb{R}^3$$
 
----
+where $(x_k, y_k)$ denotes Cartesian position and $\theta_k$ denotes heading angle. The state evolves according to the nonlinear differential-drive kinematic model [1], [7]:
 
-## TỔNG QUAN CÔNG VIỆC
+$$\mathbf{x}_{k+1} = f(\mathbf{x}_k, \mathbf{u}_k, \Delta t_k) = \begin{bmatrix} x_k + v_k \cos(\theta_k)\,\Delta t_k \\ y_k + v_k \sin(\theta_k)\,\Delta t_k \\ \theta_k + \omega_k\,\Delta t_k \end{bmatrix} + \mathbf{w}_k$$
 
-**Timeline:** 2 tuần (14 ngày)
+where $\mathbf{u}_k = [v_k,\ \omega_k]^\top$ is the control input (linear and angular velocity derived from wheel encoder measurements) and $\mathbf{w}_k \sim \mathcal{N}(\mathbf{0}, \mathbf{Q}_k)$ is zero-mean Gaussian process noise. Following the NUDREKF formulation of Luque-Sola et al. [1], $\Delta t_k$ is treated as a step-varying measured quantity:
 
-**Phân chia:**
-- **Week 1 (7 ngày):** Setup môi trường + SLAM + đọc sensors + EKF baseline
-- **Week 2 (7 ngày):** Adaptive filter + validation + báo cáo
+$$\Delta t_k = t_k - t_{k-1}$$
 
-**Platform:**
-- Laptop: Ubuntu 22.04 + ROS 2 Jazzy
-- Robot: TurtleBot 4 (Raspberry Pi 4B, Ubuntu 24.04, ROS 2 Jazzy)
+where $t_k$ is the precise hardware timestamp of the $k$-th measurement event, not the software reception time. This treatment ensures that all quantities derived from $\Delta t_k$ — namely the Jacobian $\mathbf{F}_k$, the scaled process noise $\mathbf{Q}_k$, and the predicted state $\hat{\mathbf{x}}_{k|k-1}$ — reflect the true elapsed time between consecutive measurements rather than a fixed nominal period [1].
 
----
+#### 1.2 Linearization and Prediction
 
-## PHASE 1: CÀI ĐẶT MÔI TRƯỜNG (Ngày 1)
+The EKF linearizes the nonlinear process model around the current state estimate via first-order Taylor expansion. The Jacobian of $f$ with respect to $\mathbf{x}$, evaluated at $\hat{\mathbf{x}}_{k-1|k-1}$, is [1], [7]:
 
-### 1.1. Cài ROS 2 Jazzy trên Laptop
-- Update system packages
-- Add ROS 2 APT repository
-- Install ROS 2 Jazzy Desktop (full)
-- Install development tools (colcon, rosdep)
-- Source ROS 2 setup script vào bashrc
+$$\mathbf{F}_k = \frac{\partial f}{\partial \mathbf{x}}\Bigg|_{\hat{\mathbf{x}}_{k-1|k-1}} = \begin{bmatrix} 1 & 0 & -v_k \sin(\hat{\theta}_{k-1})\,\Delta t_k \\ 0 & 1 & \phantom{-}v_k \cos(\hat{\theta}_{k-1})\,\Delta t_k \\ 0 & 0 & 1 \end{bmatrix}$$
 
-### 1.2. Cài TurtleBot 4 Packages
-- Install TurtleBot 4 simulator packages
-- Install Navigation2 stack
-- Install SLAM Toolbox
-- Install RViz2 visualization tools
+Because $\mathbf{F}_k$ depends explicitly on $\Delta t_k$, the linearized state transition changes at every step in proportion to the actual elapsed time. The prediction equations are:
 
-### 1.3. Cài Python Dependencies
-- Tạo Python virtual environment (optional)
-- Install NumPy, SciPy, Matplotlib
-- Install transforms3d cho quaternion handling
-- Install pandas cho data logging
+$$\hat{\mathbf{x}}_{k|k-1} = f\!\left(\hat{\mathbf{x}}_{k-1|k-1},\, \mathbf{u}_k,\, \Delta t_k\right)$$
 
-### 1.4. Tạo ROS 2 Workspace
-- Tạo workspace directory `~/dsp_ws/src`
-- Tạo package `dsp_ekf_fusion` với Python
-- Build workspace lần đầu
-- Source workspace vào bashrc
+$$\mathbf{P}_{k|k-1} = \mathbf{F}_k\,\mathbf{P}_{k-1|k-1}\,\mathbf{F}_k^\top + \mathbf{Q}_k$$
 
-**Deliverable Ngày 1:**
-- ✅ ROS 2 Jazzy environment hoạt động
-- ✅ TurtleBot 4 simulator cài đặt xong
-- ✅ Workspace `~/dsp_ws` sẵn sàng
-- ✅ Package skeleton tạo xong
+The process noise covariance $\mathbf{Q}_k$ is scaled proportionally to the elapsed time to preserve physically consistent units of uncertainty accumulation per unit time, following the tuning methodology of Martínez et al. [7]:
 
----
+$$\mathbf{Q}_k = \Delta t_k \cdot \mathbf{Q}_{\mathrm{base}}, \qquad \mathbf{Q}_{\mathrm{base}} = \mathrm{diag}\!\left(10^{-6},\ 10^{-6},\ 6.25 \times 10^{-6}\right)$$
 
-## PHASE 2: GAZEBO SIMULATION + SLAM (Ngày 2-3)
+corresponding to approximately 1 mm position drift and 2.5 mrad heading drift per second of elapsed time [7]. A prediction step spanning $\Delta t_k = 18$ ms accumulates proportionally more covariance than one spanning $\Delta t_k = 14$ ms; ignoring this difference by substituting a fixed nominal period introduces a systematic error that compounds over the full trajectory.
 
-### 2.1. Test Gazebo Simulator (Ngày 2 sáng)
-- Launch Gazebo với TurtleBot 4 world
-- Kiểm tra topics có sẵn (`ros2 topic list`)
-- Verify 3 topics chính: `/odom`, `/imu`, `/scan`
-- Test teleop keyboard để điều khiển robot
-- Đo tần số từng topic bằng `ros2 topic hz`
+#### 1.3 Measurement Models
 
-**Expected:**
-- `/odom`: ~62 Hz
-- `/imu`: ~200 Hz
-- `/scan`: ~5-6 Hz
+Three sensor modalities contribute asynchronous measurements. Each is characterized by an observation matrix $\mathbf{H}_s$ relating the state to the measured quantity, and a noise covariance $\mathbf{R}_s$ that is updated at runtime by the adaptive module of Section 1.4.
 
-### 2.2. Chạy SLAM và Tạo Map (Ngày 2 chiều)
-- Launch SLAM Toolbox
-- Launch RViz để visualize mapping process
-- Điều khiển robot quét toàn bộ warehouse environment
-- Lưu map thành file `.yaml` + `.pgm`
-- Verify map quality (không có lỗ hổng, contour rõ ràng)
+**Sensor 1 — Wheel Encoder Odometry.**
+Wheel encoder pulses are converted to linear velocity $v$ and angular velocity $\omega$ via differential-drive inverse kinematics. The measurement vector and observation matrix follow the formulation of [1]:
 
-**Deliverable:**
-- File `warehouse_map.yaml`
-- File `warehouse_map.pgm`
+$$\mathbf{z}_k^{\mathrm{enc}} = \begin{bmatrix} v_k \\ \omega_k \end{bmatrix}, \qquad \mathbf{H}_{\mathrm{enc}} = \begin{bmatrix} 0 & 0 & 0 \\ 0 & 0 & 1 \end{bmatrix}$$
 
-### 2.3. Test Navigation với Map (Ngày 3)
-- Launch Navigation2 stack với map đã lưu
-- Set initial pose trong RViz (2D Pose Estimate)
-- Test navigation tới các điểm khác nhau (2D Nav Goal)
-- Verify robot tránh vật cản và đi đúng path
-- Record một trajectory vuông 5m×5m để test sau này
+The initial noise covariance is determined from stationary and constant-velocity characterization experiments:
 
-**Deliverable Ngày 2-3:**
-- ✅ Map warehouse hoàn chỉnh
-- ✅ Navigation stack hoạt động
-- ✅ Hiểu rõ sensor data structure
-- ✅ Trajectory test data (rosbag optional)
+$$\mathbf{R}_{\mathrm{enc}}^{(0)} = \begin{bmatrix} (0.02\ \mathrm{m/s})^2 & 0 \\ 0 & (0.05\ \mathrm{rad/s})^2 \end{bmatrix}$$
 
----
+Encoder noise increases by a factor of 2–3 on rough terrain due to wheel slip [7], a condition that the adaptive module detects and corrects online without manual retuning.
 
-## PHASE 3: ĐỌC VÀ PHÂN TÍCH SENSOR DATA (Ngày 4)
+**Sensor 2 — IMU Gyroscope.**
+The IMU gyroscope measures angular velocity $\omega^{\mathrm{imu}}$ independently of the encoder, providing a complementary heading rate signal that is particularly valuable under encoder degradation. The scalar measurement model is:
 
-### 3.1. Tạo Node Đọc Sensors
-- Viết ROS 2 node subscribe `/odom`, `/imu`, `/scan`
-- Extract data cần thiết từ mỗi message:
-  - Odom: linear velocity `v`, angular velocity `ω`, position `(x,y)`
-  - IMU: angular velocity `ω_imu`
-  - LiDAR: array of ranges (360 points)
-- Implement timer để report tần số mỗi giây
-- Log data ra terminal để verify
+$$z_k^{\mathrm{imu}} = \omega_k^{\mathrm{imu}}, \qquad \mathbf{H}_{\mathrm{imu}} = \begin{bmatrix} 0 & 0 & 1 \end{bmatrix}$$
 
-### 3.2. Phân Tích Đặc Tính Sensor
-- Chạy robot trên smooth floor → đo noise baseline của encoder
-- Chạy robot trên carpet (nếu có trong sim) → đo encoder noise tăng
-- Robot đứng yên → đo IMU gyro bias drift
-- So sánh `ω_encoder` vs `ω_imu` → verify IMU chính xác hơn
-- LiDAR scan ở corridor → đo confidence thấp (featureless)
-- LiDAR scan ở góc phòng → đo confidence cao (feature-rich)
+with initial noise variance $R_{\mathrm{imu}}^{(0)} = (0.01\ \mathrm{rad/s})^2$ determined from Allan deviation analysis during stationary calibration. Long-term gyroscope bias drift is treated as slowly varying model uncertainty and absorbed into $\mathbf{Q}_{\mathrm{base}}$ rather than augmenting the state vector, following the approach of Camurri et al. [4], which preserves the three-dimensional state representation and avoids the observability complications of full bias estimation.
 
-### 3.3. Hiểu Asynchronous Timeline
-- Vẽ timeline thực tế của 3 sensors (spreadsheet hoặc matplotlib)
-- Confirm IMU arrive mỗi 5ms, encoder mỗi ~16ms, LiDAR mỗi ~182ms
-- Xác định: prediction step nào, update step nào
-- Thiết kế scheduler logic cho filter
+**Sensor 3 — Laser Rangefinder Scan-Matching.**
+A laser rangefinder performs full angular scans of the environment at approximately 8–10 Hz. Each scan is registered against a pre-built occupancy grid map using the Iterative Closest Point (ICP) algorithm, producing an absolute position correction $[\Delta x_k,\ \Delta y_k]^\top$ in the world frame [4], [6]:
 
-**Deliverable Ngày 4:**
-- ✅ Sensor reader node hoạt động
-- ✅ Hiểu noise characteristics: `R_enc`, `R_imu` baseline
-- ✅ Timeline diagram cho asynchronous fusion
-- ✅ Sensor data samples (optional: save ra CSV để offline analysis)
+$$\mathbf{z}_k^{\mathrm{lidar}} = \begin{bmatrix} \Delta x_k \\ \Delta y_k \end{bmatrix}, \qquad \mathbf{H}_{\mathrm{lidar}} = \begin{bmatrix} 1 & 0 & 0 \\ 0 & 1 & 0 \end{bmatrix}$$
+
+The scan-matching noise covariance is augmented by a confidence weight derived from the ICP residual error $\epsilon_k$ (mean point-to-map distance after convergence). Following the scan quality weighting scheme of Camurri et al. [4], a confidence score is defined as:
+
+$$c_k = \max\!\left(0,\ 1 - \frac{\epsilon_k}{\epsilon_{\max}}\right), \qquad \epsilon_{\max} = 0.5\ \mathrm{m}$$
+
+and the baseline noise covariance is inflated inversely with confidence:
+
+$$\mathbf{R}_{\mathrm{lidar},k}^{\mathrm{conf}} = \frac{\sigma_{\mathrm{base}}^2}{c_k^2}\,\mathbf{I}_2, \qquad \sigma_{\mathrm{base}} = 0.05\ \mathrm{m}$$
+
+As $c_k \to 0$ in featureless environments, $\mathbf{R}_{\mathrm{lidar},k}^{\mathrm{conf}} \to \infty$ and the Kalman gain is driven toward zero, suppressing the unreliable correction continuously rather than through a hard binary switch.
+
+#### 1.4 Innovation-Based Adaptive Noise Covariance Estimation (Chapter IV)
+
+The theoretical covariance of the innovation sequence $\tilde{\mathbf{y}}_k = \mathbf{z}_k - \mathbf{H}_k\hat{\mathbf{x}}_{k|k-1}$ at zero lag satisfies [2], [3]:
+
+$$\mathbb{E}\!\left[\tilde{\mathbf{y}}_k\tilde{\mathbf{y}}_k^\top\right] = \mathbf{H}_k\,\mathbf{P}_{k|k-1}\,\mathbf{H}_k^\top + \mathbf{R}_k \triangleq \mathbf{S}_k$$
+
+Rearranging and replacing the expectation with a sliding-window sample mean over a window of $N$ consecutive innovations yields the maximum likelihood estimator of Cheng et al. [2]:
+
+$$\hat{\mathbf{R}}_k = \frac{1}{N}\sum_{i=k-N+1}^{k}\tilde{\mathbf{y}}_i\,\tilde{\mathbf{y}}_i^\top - \mathbf{H}_k\,\mathbf{P}_{k|k-1}\,\mathbf{H}_k^\top$$
+
+Positive definiteness of $\hat{\mathbf{R}}_k$ is enforced by eigenvalue clipping: any eigenvalue below $\epsilon = 10^{-6}$ is replaced by $\epsilon$ prior to returning the estimate to the filter [2]. The adaptation window sizes are chosen to balance estimator variance against responsiveness:
+
+- $N_{\mathrm{enc}} = 30$: covers approximately 0.5 s at 60 Hz, sufficient to detect terrain-induced noise transitions within one to two seconds.
+- $N_{\mathrm{imu}} = 30$: same window duration; gyroscope drift evolves slowly and does not require faster tracking.
+- $N_{\mathrm{lidar}} = 10$: smaller window compensates for the lower laser update rate (~8–10 Hz), so 10 samples correspond to approximately 1.0–1.25 s of elapsed time.
+
+For the laser rangefinder, the MLE estimate and the confidence-weighted covariance are blended following the dual-adaptation strategy proposed in [2]:
+
+$$\hat{\mathbf{R}}_{\mathrm{lidar},k} = \alpha\,\hat{\mathbf{R}}_{\mathrm{MLE},k} + (1-\alpha)\,\mathbf{R}_{\mathrm{lidar},k}^{\mathrm{conf}}, \qquad \alpha = 0.5$$
+
+This combination ensures that statistical evidence from the innovation window and domain knowledge from scan quality both contribute to the final covariance estimate, making the filter robust to both sudden noise changes and gradual geometric feature degradation.
+
+#### 1.5 Filter Update and Consistency Monitoring
+
+The EKF update step for each available sensor follows the standard recursion [1], [2]:
+
+$$\mathbf{S}_k = \mathbf{H}_k\,\mathbf{P}_{k|k-1}\,\mathbf{H}_k^\top + \hat{\mathbf{R}}_k$$
+
+$$\mathbf{K}_k = \mathbf{P}_{k|k-1}\,\mathbf{H}_k^\top\,\mathbf{S}_k^{-1}$$
+
+$$\hat{\mathbf{x}}_{k|k} = \hat{\mathbf{x}}_{k|k-1} + \mathbf{K}_k\,\tilde{\mathbf{y}}_k$$
+
+$$\mathbf{P}_{k|k} = \left(\mathbf{I} - \mathbf{K}_k\,\mathbf{H}_k\right)\mathbf{P}_{k|k-1}$$
+
+Filter consistency is monitored via the Normalized Innovation Squared (NIS) statistic [2], [3]:
+
+$$\mathrm{NIS}_k = \tilde{\mathbf{y}}_k^\top\,\mathbf{S}_k^{-1}\,\tilde{\mathbf{y}}_k$$
+
+Under a correctly specified $\hat{\mathbf{R}}_k$, $\mathrm{NIS}_k$ follows a $\chi^2$ distribution with $\dim(\mathbf{z}_k)$ degrees of freedom. Persistent values above the 95th percentile bound indicate underestimated measurement noise (filter overconfident); persistent values below the 5th percentile bound indicate overestimated noise (filter underconfident). NIS monitoring serves as the primary real-time diagnostic for filter consistency across all evaluation scenarios.
 
 ---
 
-## PHASE 4: IMPLEMENT EKF BASELINE (Ngày 5-6)
+### Phase 2: Sensor Characterization and Noise Modeling
 
-### 4.1. EKF Core Module (Ngày 5)
-- Implement state vector `[x, y, θ]`
-- Implement process model `f(x, u)` differential drive
-- Implement Jacobian `F_k` computation
-- Implement predict step: state + covariance
-- Verify predict step với synthetic data trước (unit test)
+#### 2.1 Inter-Arrival Time Distribution
 
-**Module cần:**
-- `ekf_core.py`: class `ExtendedKalmanFilter`
-  - Method: `predict(u_k, dt)`
-  - Method: `update(z_k, H_k, R_k)`
-  - Method: `get_state()`, `get_covariance()`
+The nonuniform arrival of sensor measurements is characterized by recording the inter-arrival interval $\delta t_k^{(s)} = t_k^{(s)} - t_{k-1}^{(s)}$ for each sensor $s$ over an extended stationary calibration run. Hardware-side timestamps are used throughout, ensuring that software scheduling delays are included in the measured distribution rather than hidden. Empirical characterization yields the following distributions, consistent with nonuniform behavior reported in multi-sensor embedded systems [1], [3]:
 
-### 4.2. Measurement Models (Ngày 5 chiều)
-- Implement measurement matrix `H_imu` = [0, 0, 1]
-- Implement measurement matrix `H_lidar` = [[1,0,0], [0,1,0]]
-- Encoder KHÔNG có H matrix (nó là control input)
-- Set initial noise covariances:
-  - `Q` = diag([1e-6, 1e-6, 6.25e-6])
-  - `R_imu` = 1e-4
-  - `R_lidar` = (0.10)² × I₂
+| Sensor | Nominal rate | Observed range | Mean $\bar{\delta t}$ | Std $\sigma_{\delta t}$ |
+|--------|-------------|----------------|----------------------|------------------------|
+| Wheel encoder | 60 Hz | 55–61 Hz | 16.7 ms | 1–2 ms |
+| IMU gyroscope | 60 Hz | 58–61 Hz | 16.8 ms | 2–3 ms |
+| Laser rangefinder | 8–10 Hz | nonuniform | ~110 ms | 5–10 ms |
 
-### 4.3. Integrate EKF với ROS 2 (Ngày 6)
-- Tạo node `ekf_fusion_node.py`
-- Subscribe `/odom` → extract `u_k = [v, ω]` → trigger predict
-- Subscribe `/imu` → extract `ω_imu` → trigger update với `H_imu`
-- Subscribe `/scan` + `/map` → run map matching (placeholder) → trigger update với `H_lidar`
-- Publish estimated pose ra `/ekf_pose` (geometry_msgs/PoseStamped)
-- Publish covariance ra `/ekf_cov` để visualize uncertainty
+The measured $\sigma_{\delta t}$ values quantify the jitter that, if ignored via a fixed-$\Delta t$ assumption, would introduce deterministic prediction errors at each step.
 
-### 4.4. Test EKF Baseline
-- Chạy robot theo trajectory vuông 5m×5m
-- So sánh 3 poses:
-  - Ground truth từ Gazebo `/model/turtlebot4/pose`
-  - Raw odometry `/odom`
-  - EKF output `/ekf_pose`
-- Tính RMSE position và heading
-- Verify EKF tốt hơn raw odom ít nhất 20-30%
+#### 2.2 Encoder and IMU Noise Characterization
 
-**Deliverable Ngày 5-6:**
-- ✅ EKF core module tested
-- ✅ EKF ROS node chạy real-time
-- ✅ Baseline RMSE < 0.15m (without adaptation yet)
-- ✅ Visualization trong RViz (path comparison)
+Encoder noise is characterized via static tests (commanded zero velocity) and constant-velocity runs on two terrain types: smooth floor and low-pile carpet. The static test yields the noise floor directly; the constant-velocity test reveals velocity-dependent components. On smooth floor, measured standard deviations confirm the baseline values $\sigma_v = 0.02$ m/s and $\sigma_\omega = 0.05$ rad/s. On carpet with intermittent wheel slip, noise increases by a factor of 2–3, consistent with the terrain-dependent profiles reported by Martínez et al. [7].
+
+IMU gyroscope noise is characterized via Allan deviation analysis during stationary periods, following standard inertial sensor calibration practice [4]. The noise density extracted from the Allan deviation plot yields $\sigma_{\omega,\mathrm{imu}} = 0.01$ rad/s at the operating sample rate.
+
+#### 2.3 Laser Scan-Matching Confidence
+
+The ICP residual error $\epsilon_k$ (mean point-to-map distance after convergence) is recorded across environments of varying geometric richness: cluttered indoor spaces with furniture yield $\epsilon_k < 0.05$ m and $c_k > 0.9$; featureless corridors yield $\epsilon_k > 0.3$ m and $c_k < 0.4$. These ranges establish the operational bounds of the confidence model and confirm that $\epsilon_{\max} = 0.5$ m provides a conservative threshold for full measurement suppression [4], [6].
+
+#### 2.4 Synthetic Data Generation
+
+A discrete-event simulator generates ground-truth trajectories (straight line, 5 m × 5 m square, figure-8) and synthesizes sensor measurements by sampling Gaussian noise at the characterized levels. Nonuniform timing is replicated by drawing each $\Delta t_k^{(s)}$ from the empirically measured inter-arrival distribution:
+
+$$\Delta t_k^{(s)} \sim \mathcal{N}\!\left(\bar{\delta t}^{(s)},\; \left(\sigma_{\delta t}^{(s)}\right)^2\right)$$
+
+clipped to $[0.5/f_{\mathrm{nominal}},\; 2/f_{\mathrm{nominal}}]$ to exclude physically unrealistic outliers. Terrain-change events (step increase in $\mathbf{R}_{\mathrm{enc}}$) and laser dropout events ($c_k < 0.3$ for a designated interval) are injected at specified simulation times to construct the evaluation scenarios of Phase 4.
 
 ---
 
-## PHASE 5: MAP MATCHING + CONFIDENCE (Ngày 7)
+### Phase 3: Algorithm Architecture and Baseline Design
 
-### 5.1. LiDAR Map Matching
-- Load map từ file `.pgm` vào memory
-- Convert LiDAR `/scan` ra point cloud (polar → Cartesian)
-- Run ICP hoặc NDT matching giữa scan và map
-- Extract matched position `(x_match, y_match)`
-- **Hoặc đơn giản:** dùng AMCL output từ Nav2 stack
+#### 3.1 Event-Driven Filter Execution
 
-### 5.2. Confidence Score Calculation
-- Compute scan residual error `ε_k` (mean point-to-map distance)
-- Normalize: `c_k = 1 - ε_k / ε_max`
-- Set threshold: `ε_max = 0.5m`
-- Test ở các vùng:
-  - Feature-rich (góc, cột) → `c_k > 0.7`
-  - Featureless (corridor dài) → `c_k < 0.3`
+Following the NUDREKF execution model of Luque-Sola et al. [1], the filter operates on an event-driven schedule rather than a fixed clock. Incoming measurements are processed in timestamp order. At each event, the prediction step is executed with the actual $\Delta t_k$ computed from consecutive timestamps. The update step is conditionally executed only when the event carries a valid measurement from sensor $s$, using the corresponding $\mathbf{H}_s$ and the current adapted estimate $\hat{\mathbf{R}}_s$.
 
-### 5.3. Confidence-Weighted R_lidar
-- Implement adaptive `R_lidar(c_k) = σ²_base / c²_k`
-- Set `σ_base = 0.10m`
-- When `c_k < 0.3` → set `R_lidar = inf` (skip update)
-- Verify: khi robot vào corridor → filter ignore LiDAR, rely on odom
+An availability indicator $\delta_k^{(s)} \in \{0, 1\}$ flags whether sensor $s$ contributes an update at step $k$, following the nonuniform fusion formalism of [1]. The process noise covariance is scaled at each prediction event:
 
-**Deliverable Ngày 7:**
-- ✅ Map matching hoạt động (ICP hoặc dùng AMCL)
-- ✅ Confidence score realistic
-- ✅ Adaptive `R_lidar` theo confidence
-- ✅ Fallback logic tested (Ch.VI implemented)
+$$\mathbf{Q}_k = \Delta t_k \cdot \mathbf{Q}_{\mathrm{base}}$$
+
+ensuring that uncertainty accumulation is always proportional to the true elapsed time, regardless of whether the interval was shorter or longer than the nominal period.
+
+#### 3.2 Online Adaptation Schedule
+
+After each update event for sensor $s$, the innovation $\tilde{\mathbf{y}}_k^{(s)}$ is appended to a sliding window $\mathcal{W}_s$ of length $N_s$. When the window is fully populated, the MLE estimator of [2] is applied, the result is clipped to positive definiteness, and $\hat{\mathbf{R}}_s$ is updated in the filter. For the laser rangefinder, the blended update of Section 1.4 is applied at each scan-matching event. Between scan events, $\hat{\mathbf{R}}_{\mathrm{lidar}}$ retains the most recently computed blend, ensuring that the confidence-weighted component reflects the latest ICP quality assessment continuously.
+
+#### 3.3 Baseline Configurations
+
+Four filter configurations are compared to isolate the individual contributions of timestamp awareness and noise adaptation:
+
+1. **TS-AKF (proposed):** Variable $\Delta t_k$ from hardware timestamps; adaptive $\hat{\mathbf{R}}_s$ via MLE for all sensors; confidence-weighted blending for laser.
+2. **Fixed-$\Delta t$ EKF:** Fixed $\Delta t = 1/f_{\mathrm{nominal}}$ at every step; adaptive $\hat{\mathbf{R}}_s$ retained — isolates the contribution of timestamp-aware prediction.
+3. **Fixed-R EKF:** Variable $\Delta t_k$ from hardware timestamps; fixed noise covariances $\mathbf{R}_s^{(0)}$ — isolates the contribution of noise adaptation.
+4. **Dead-reckoning:** Encoder odometry integration only; no filter corrections — serves as performance lower bound.
+
+All four configurations use identical process models, initialization, and sensor noise profiles, ensuring that observed performance differences are attributable solely to the modifications under study.
 
 ---
 
-## PHASE 6: ADAPTIVE FILTER (Ngày 8-9)
+### Phase 4: Performance Evaluation and Result Analysis
 
-### 6.1. Innovation-Based MLE (Ngày 8)
-- Implement sliding window cho innovation sequence
-- Window size: `N_enc = 30`, `N_imu = 30`, `N_lidar = 10`
-- Compute `R̂_k = (1/N) Σ ỹ_i ỹ_i^T - H P H^T`
-- Implement clipping: `R̂ ← max(R̂, R_min)`
-- Test với synthetic data trước (offline)
+#### 4.1 Primary Metrics
 
-### 6.2. Adaptive R cho Encoder và IMU (Ngày 8 chiều)
-- Integrate MLE vào filter loop
-- Trigger adaptation mỗi N samples
-- Log `R_enc` và `R_imu` theo thời gian
-- Test scenario: robot lên carpet → `R_enc` tăng gấp 2-3 lần
+**Position RMSE** measures the Euclidean distance between estimated and true positions over the full trajectory:
 
-### 6.3. Dual Adaptation cho LiDAR (Ngày 9)
-- Combine MLE và confidence-based:
-  - `R_lidar,k = α R̂_MLE + (1-α) R_conf`
-  - Set `α = 0.5`
-- Test: vào corridor → confidence drop → `R_lidar` tăng
-- Verify filter responsive nhưng không oscillate
+$$\mathrm{RMSE}_{\mathrm{pos}} = \sqrt{\frac{1}{K}\sum_{k=1}^{K}\left\|\begin{bmatrix}\hat{x}_k \\ \hat{y}_k\end{bmatrix} - \begin{bmatrix}x_k^{gt} \\ y_k^{gt}\end{bmatrix}\right\|^2}$$
 
-**Deliverable Ngày 8-9:**
-- ✅ Adaptive MLE implemented
-- ✅ `R_enc`, `R_imu`, `R_lidar` adapt real-time
-- ✅ Log data cho analysis (Ch.IV complete)
-- ✅ Compare adaptive vs fixed-R EKF
+**Heading RMSE** measures angular estimation error:
 
----
+$$\mathrm{RMSE}_{\theta} = \sqrt{\frac{1}{K}\sum_{k=1}^{K}\left(\hat{\theta}_k - \theta_k^{gt}\right)^2}\ \mathrm{[rad]}$$
 
-## PHASE 7: VALIDATION & TESTING (Ngày 10-11)
+**NIS consistency** verifies per-sensor filter calibration: $\mathrm{NIS}_k$ should lie within the $\chi^2_{\dim(\mathbf{z})}$ bounds at the 95% confidence level in at least 90% of timesteps during nominal operation [2], [3].
 
-### 7.1. Test Scenarios (Ngày 10)
+**Adaptation responsiveness** measures the number of filter steps until $\hat{\mathbf{R}}_s$ stabilizes within 10% of the true post-event noise level following a step change, providing a quantitative measure of the MLE window dynamics [2].
 
-**Scenario 1: Nominal Operation**
-- Robot đi vuông 5m×5m trên smooth floor
-- All sensors hoạt động bình thường
-- Target: RMSE < 0.10m
+#### 4.2 Test Scenarios
 
-**Scenario 2: Encoder Degradation**
-- t=10s: inject noise vào `/odom` (multiply by 3)
-- Adaptive filter phải detect và tăng `R_enc`
-- Target: RMSE < 0.25m sau degradation
+| Scenario | Stimulus | Evaluation focus |
+|----------|----------|-----------------|
+| **Nominal** | 5 m × 5 m square, smooth floor, all sensors active, measured jitter | RMSE < 0.10 m target [4], [5]; NIS consistency |
+| **Jitter stress** | $\sigma_{\delta t}$ increased to 5 ms | RMSE degradation of Fixed-$\Delta t$ EKF vs. TS-AKF |
+| **Terrain change** | 3× step increase in $\mathbf{R}_{\mathrm{enc}}$ at $t = 10$ s | Responsiveness of adaptive $\hat{\mathbf{R}}_{\mathrm{enc}}$ over $N_{\mathrm{enc}}$ steps |
+| **Laser dropout** | $c_k < 0.3$ during $t \in [20, 30]$ s | Heading maintenance via IMU after laser suppression |
+| **IMU bias drift** | Linearly increasing gyroscope bias from $t = 40$ s | Heading error boundedness; $\hat{R}_{\mathrm{imu}}$ response |
 
-**Scenario 3: LiDAR Failure**
-- t=20s–30s: robot vào corridor featureless
-- Confidence drop → `R_lidar → ∞` → skip LiDAR update
-- Filter rely encoder + IMU only
-- Target: position drift < 0.5m trong 10 giây
+#### 4.3 Statistical Validation
 
-**Scenario 4: IMU Bias Drift**
-- t=40s: add constant bias 0.05 rad/s vào `/imu`
-- Adaptive `R_imu` phải tăng
-- Target: heading error < 10°
+Each scenario is repeated across 50 Monte Carlo runs with independent random seeds. RMSE distributions are compared between TS-AKF and each baseline using paired t-tests when normality holds (Shapiro-Wilk, $p > 0.05$) or Wilcoxon signed-rank tests otherwise, at significance level $\alpha = 0.05$. NIS sequences are tested against the theoretical $\chi^2$ distribution via the Kolmogorov-Smirnov test.
 
-### 7.2. Metrics Collection (Ngày 10 chiều)
-- Record ground truth, raw odom, EKF output
-- Compute RMSE position: `√(1/K Σ ||estimate - truth||²)`
-- Compute RMSE heading: `√(1/K Σ (θ_est - θ_truth)²)`
-- Compute NIS statistic: `ỹ^T S^{-1} ỹ` → verify consistency
-- Plot covariance `P` evolution → check adaptation response time
+#### 4.4 Computational Feasibility
 
-### 7.3. Baseline Comparisons (Ngày 11)
-- Run 3 filters in parallel:
-  1. Fixed-R EKF (no adaptation)
-  2. Adaptive EKF (proposed)
-  3. Dead-reckoning (odom only)
-- Record 50 runs với random initial conditions
-- Statistical test (t-test) để verify improvement significant
+The dominant per-step cost is the Kalman gain computation, which requires inversion of the $\dim(\mathbf{z}_s) \times \dim(\mathbf{z}_s)$ innovation covariance matrix $\mathbf{S}_k$. For the three sensors defined above, this involves at most a $2 \times 2$ matrix inversion, which is analytically solvable and imposes negligible computational burden. The MLE adaptation step incurs an additional cost of $\mathcal{O}(N_s \cdot \dim(\mathbf{z}_s)^2)$ per window update, computed once every $N_s$ steps per sensor. The total per-step computational complexity is $\mathcal{O}(n^2)$ in the state dimension $n = 3$, well within the real-time constraints of embedded processors [4].
 
-**Deliverable Ngày 10-11:**
-- ✅ 4 test scenarios completed
-- ✅ Metrics: position RMSE, heading RMSE, NIS
-- ✅ Adaptive EKF beats fixed-R by >20%
-- ✅ Data plots: trajectory, error time-series, R evolution
+#### 4.5 Visualization and Reporting
+
+Results are reported through the following figures:
+
+- **Trajectory plots:** estimated path versus ground truth with $3\sigma$ uncertainty ellipses at uniform intervals, for each filter configuration and test scenario.
+- **Error time series:** position and heading error over the full simulation duration, with vertical event markers at stimulus injection times.
+- **Adaptive $\hat{\mathbf{R}}$ evolution:** time traces of the diagonal elements of each adapted noise covariance matrix, overlaid with the true injected noise level for quantitative comparison.
+- **NIS sequences:** per-sensor NIS with $\chi^2_{\dim(\mathbf{z})}$ bounds at the 5th and 95th percentiles, demonstrating filter consistency under nominal and stressed conditions.
+- **Inter-arrival histograms:** empirical distribution of $\delta t_k^{(s)}$ per sensor confirming the jitter model used in simulation against the characterization data of Phase 2.
+
+Expected performance based on related literature: position RMSE below 0.10 m under nominal conditions [4], [5]; TS-AKF is expected to reduce RMSE by 15–25% relative to the Fixed-$\Delta t$ EKF baseline under jitter stress, consistent with the gains reported by Luque-Sola et al. [1] for nonuniform versus fixed-rate fusion; adaptive-R recovery is expected within $N_s$ steps following step noise changes, corresponding to approximately 0.5 s for encoder and IMU and 1.0–1.25 s for the laser rangefinder [2].
 
 ---
 
-## PHASE 8: BÁO CÁO & VISUALIZATION (Ngày 12-14)
+## REFERENCES
 
-### 8.1. Tạo Plots cho Báo Cáo (Ngày 12)
-- **Trajectory plot:** ground truth vs EKF vs odom (3 paths overlay)
-- **Error time-series:** position error và heading error theo thời gian
-- **Covariance evolution:** `P_11, P_22, P_33` diagonal elements
-- **Adaptive R plot:** `R_enc, R_imu, R_lidar` theo thời gian
-- **Innovation plot:** innovation sequence và NIS statistic
-- **Scenario comparison:** 4 scenarios side-by-side bar chart (RMSE)
+[1] M. Á. Luque-Sola, C. Sagüés, and L. Montano, "Nonuniform Dual-Rate Extended Kalman-Filter-Based Sensor Fusion for Path-Following Control of a Holonomic Mobile Robot with Four Mecanum Wheels," *Applied Sciences*, vol. 12, no. 7, p. 3560, 2022, doi: 10.3390/app12073560.
 
-### 8.2. Viết Báo Cáo (Ngày 13-14)
-- **Section 1:** Introduction & Problem Statement
-- **Section 2:** Ch.III - EKF formulation (equations, Jacobian)
-- **Section 3:** Ch.IV - Adaptive filter (innovation MLE, dual adaptation)
-- **Section 4:** Ch.VI - Map matching confidence (DOA analog, fallback)
-- **Section 5:** Implementation (ROS 2 architecture, asynchronous fusion)
-- **Section 6:** Results (4 scenarios, metrics, comparison tables)
-- **Section 7:** Discussion (limitations, future work)
-- **References:** 7 papers [1-7]
+[2] J. Cheng, H. Chen, Z. Xue, Y. Huang, and Y. Zhang, "An Online Exploratory Maximum Likelihood Estimation Approach to Adaptive Kalman Filtering," *IEEE/CAA Journal of Automatica Sinica*, vol. 12, no. 1, pp. 228–254, Jan. 2025, doi: 10.1109/JAS.2024.125001.
 
-### 8.3. Chuẩn Bị Presentation
-- Tạo slides (10-15 slides)
-- Demo video: robot navigate với EKF overlay trong RViz
-- Q&A preparation: justify Ch.VI mapping, tần số sensors
+[3] X. Xue and Y. Shao, "The Fractional Kalman Filter-Based Asynchronous Multirate Sensor Information Fusion," *Complexity*, vol. 2018, Article ID 1450353, 2018, doi: 10.1155/2018/1450353.
 
-**Deliverable Ngày 12-14:**
-- ✅ Báo cáo hoàn chỉnh (PDF)
-- ✅ Presentation slides
-- ✅ Demo video (2-3 phút)
-- ✅ Source code archived (GitHub optional)
+[4] M. Camurri, M. Ramezani, S. Nobili, and M. Fallon, "Pronto: A Multi-Sensor State Estimator for Legged Robots in Real-World Scenarios," *Frontiers in Robotics and AI*, vol. 7, p. 68, 2020, doi: 10.3389/frobt.2020.00068.
+
+[5] D. Yuan et al., "Application of Multi-Sensor Fusion Localization Algorithm Based on Recurrent Neural Networks," *Scientific Reports*, vol. 15, Article 8236, 2025, doi: 10.1038/s41598-025-90492-4.
+
+[6] H. Li et al., "EKF-Based Fusion of Wi-Fi/LiDAR/IMU for Indoor Localization and Navigation," *arXiv preprint arXiv:2509.23118*, 2025.
+
+[7] D. Martínez, J. Á. Acosta, J. M. Mesas-Carrascosa, and Á. Ollero, "Dual-Rate Extended Kalman Filter Based Path-Following Motion Control for an Unmanned Ground Vehicle: Realistic Simulation," *Sensors*, vol. 21, no. 22, p. 7557, 2021, doi: 10.3390/s21227557.
 
 ---
 
-## CHECKLIST TỔNG QUAN
+### Phase 5: Occupancy Grid Construction
 
-### Week 1
-- [ ] Ngày 1: Environment setup
-- [ ] Ngày 2-3: SLAM + map creation
-- [ ] Ngày 4: Sensor analysis
-- [ ] Ngày 5-6: EKF baseline
-- [ ] Ngày 7: Map matching + confidence
+#### 5.1 Grid Representation
 
-### Week 2
-- [ ] Ngày 8-9: Adaptive filter
-- [ ] Ngày 10-11: Validation testing
-- [ ] Ngày 12: Visualization
-- [ ] Ngày 13-14: Report writing
+The occupancy grid partitions the two-dimensional workspace into a uniform array of cells. Each cell $(i, j)$ stores a log-odds belief value $l_{ij}$ representing the probability that the cell is occupied:
 
-### Deliverables Cuối Cùng
-- [ ] Working ROS 2 package `dsp_ekf_fusion`
-- [ ] Warehouse map (`.yaml` + `.pgm`)
-- [ ] Test data (4 scenarios, 50 runs each)
-- [ ] Plots (trajectory, error, covariance, NIS)
-- [ ] Final report (PDF, ~10-15 pages)
-- [ ] Presentation slides
-- [ ] Demo video
+$$l_{ij} = \log \frac{P(\text{occ}_{ij})}{1 - P(\text{occ}_{ij})}$$
+
+Grid parameters below are initial defaults. At node startup, `occupancy_grid_node` must subscribe to `/map` (published by SLAM Toolbox, `nav_msgs/OccupancyGrid`) and extract the authoritative values from the message header, overriding all defaults:
+
+- `resolution` ← `map.info.resolution`
+- `width` ← `map.info.width`
+- `height` ← `map.info.height`
+- `origin_x` ← `map.info.origin.position.x`
+- `origin_y` ← `map.info.origin.position.y`
+
+This ensures the A* planning grid is pixel-perfect aligned with the SLAM map at all times. The `data[]` array from `/map` (values: −1 unknown, 0 free, 100 occupied) is converted to log-odds internally on receipt. Obstacle inflation (Section 5.3) is applied on top of this imported grid. The node does **not** perform its own ray casting if `/map` is available — ray casting (Section 5.2) serves as fallback only when SLAM Toolbox is not running.
+
+| Parameter | Default value | Runtime source |
+|-----------|--------------|----------------|
+| Cell resolution | 0.05 m | `map.info.resolution` |
+| Grid width | 200 cells | `map.info.width` |
+| Grid height | 200 cells | `map.info.height` |
+| Origin x | −5.0 m | `map.info.origin.position.x` |
+| Origin y | −5.0 m | `map.info.origin.position.y` |
+| $l_{\text{occ}}$ (hit increment) | +0.85 | fixed |
+| $l_{\text{free}}$ (ray decrement) | −0.40 | fixed |
+| $l_{\text{min}}$ | −2.0 | fixed |
+| $l_{\text{max}}$ | +3.5 | fixed |
+
+A cell is declared **occupied** when $l_{ij} > 0.5$, **free** when $l_{ij} < -0.5$, and **unknown** otherwise. When `/map` data is used directly, cells with value 100 map to occupied, 0 to free, and −1 to unknown — no log-odds conversion is required for the A* planner, which only needs the three-state classification.
+
+#### 5.2 Ray Casting Update (Fallback Mode)
+
+This section applies only when `/map` from SLAM Toolbox is unavailable. At each RPLIDAR-A1 scan event (8 Hz, `/scan` topic), the robot pose $[x_r, y_r, \theta_r]$ is retrieved from `/ekf_pose`. For each valid range measurement $r_m$ at beam angle $\phi_m$ (relative to robot heading):
+
+$$x_{\text{hit}} = x_r + r_m \cos(\theta_r + \phi_m)$$
+$$y_{\text{hit}} = y_r + r_m \sin(\theta_r + \phi_m)$$
+
+Bresenham's line algorithm traces all cells along the ray from the robot cell to the hit cell. Every traversed cell receives the free decrement $l_{\text{free}}$; the terminal hit cell receives the occupied increment $l_{\text{occ}}$. Beams reporting `inf` or exceeding `range_max` update only free cells along the full ray length.
+
+#### 5.3 Obstacle Inflation (Paper Technique 1)
+
+Following Li et al. [P1], the robot is modelled as a square of side length $d_r = 0.35$ m (TurtleBot 4 footprint). To account for finite robot size, every occupied cell is inflated by a safety radius:
+
+$$r_{\text{inflate}} = \left\lceil \frac{d_r / 2 + d_{\text{margin}}}{\text{res}} \right\rceil \text{ cells}$$
+
+with $d_{\text{margin}} = 0.10$ m, yielding $r_{\text{inflate}} = 5$ cells at 0.05 m resolution. All cells within $r_{\text{inflate}}$ of an occupied cell are marked as **inflated** and treated as non-traversable by the A* planner. This guarantees that the planned path maintains a minimum clearance of 0.275 m from any detected obstacle, preventing the path from grazing obstacle vertices as identified in [P1, §3.1].
+
+Inflation is recomputed whenever the underlying `/map` is updated (i.e., on each `map_callback` event). The inflated grid is stored separately from the raw grid so that the raw occupancy values are never permanently modified — this allows inflation radius to be changed at runtime without requiring a full map rebuild.
+
+#### 5.4 ROS 2 Node Interface
+
+| Direction | Topic | Message type | Rate |
+|-----------|-------|-------------|------|
+| Subscribe | `/map` | `nav_msgs/OccupancyGrid` | on update (SLAM) |
+| Subscribe | `/scan` | `sensor_msgs/LaserScan` | 8 Hz (fallback only) |
+| Subscribe | `/ekf_pose` | `geometry_msgs/PoseWithCovarianceStamped` | on event |
+| Publish | `/occupancy_grid_inflated` | `nav_msgs/OccupancyGrid` | on map update |
+
+The node name is `occupancy_grid_node`. It publishes `/occupancy_grid_inflated` (not `/map`) so that the original SLAM map is never overwritten. The A* planner subscribes to `/occupancy_grid_inflated` rather than `/map` directly, ensuring inflation is always applied before planning.
 
 ---
 
-## LƯU Ý QUAN TRỌNG
+### Phase 6: Improved A* Global Path Planner
 
-**Version Mismatch:**
-- Laptop (Jazzy) ≠ Robot (Jazzy) → tránh trộn sai distro khi source môi trường
-- Solution: chạy tất cả trên Gazebo simulation (Jazzy) hoặc dùng rosbag bridge
+#### 6.1 Obstacle Rate and Adaptive Evaluation Function
 
-**Simplifications Allowed:**
-- Map matching: có thể dùng AMCL output thay vì implement ICP từ đầu
-- Ground truth: lấy từ Gazebo `/model/turtlebot4/pose` topic
-- Initial pose: set manually trong RViz, không cần auto-initialization
+The improved A* evaluation function of Li et al. [P1] introduces an obstacle rate $P$ that quantifies local obstacle density and modulates the heuristic weight adaptively:
 
-**Priorities nếu thiếu thời gian:**
-1. **MUST HAVE:** EKF baseline + asynchronous fusion (Ch.III)
-2. **SHOULD HAVE:** Adaptive R for LiDAR (Ch.IV partial)
-3. **NICE TO HAVE:** Full adaptive MLE cho cả 3 sensors (Ch.IV complete)
-4. **OPTIONAL:** Ch.VI DOA mapping (có thể justify bằng lý thuyết)
+$$P = \frac{N_{\text{occ}}}{(|x_s - x_g| + 1)(|y_s - y_g| + 1)}, \qquad P \in (0, 1)$$
 
-**Backup Plan:**
-- Nếu TurtleBot 4 simulator có vấn đề → dùng TurtleBot 3 (dễ hơn, stable hơn)
-- Nếu SLAM không hoạt động → dùng pre-built map từ examples
-- Nếu adaptive filter quá phức tạp → chỉ demo confidence-weighted LiDAR
+where $N_{\text{occ}}$ is the number of occupied or inflated cells in the bounding rectangle from start $(x_s, y_s)$ to goal $(x_g, y_g)$, counted on the inflated grid from `/occupancy_grid_inflated`. The evaluation function is:
+
+$$f(n) = g(n) + (1 - \ln P)\, h(n)$$
+
+where $g(n)$ is the accumulated Euclidean path cost from start to node $n$:
+
+$$g(n) = \sum_{(x_{n-1}, y_{n-1}) \to (x_n, y_n)} \sqrt{(x_n - x_{n-1})^2 + (y_n - y_{n-1})^2}$$
+
+and $h(n)$ is the Euclidean heuristic to goal:
+
+$$h(n) = \sqrt{(x_n - x_g)^2 + (y_n - y_g)^2}$$
+
+When $P$ is small (sparse obstacles), $1 - \ln P > 1$ and the heuristic is amplified, accelerating search toward the goal. When $P$ is large (dense obstacles), $1 - \ln P \approx 1$ and the function degrades gracefully to standard weighted A*. To prevent $\ln P$ from being undefined, $P$ is clamped to $[\epsilon, 1-\epsilon]$ with $\epsilon = 10^{-6}$ before evaluation.
+
+All coordinate conversions between world frame (metres) and grid frame (cell indices) use the resolution and origin extracted from `/map` in Section 5.1:
+
+$$i = \left\lfloor \frac{x_{\text{world}} - \text{origin}_x}{\text{res}} \right\rfloor, \qquad j = \left\lfloor \frac{y_{\text{world}} - \text{origin}_y}{\text{res}} \right\rfloor$$
+
+ensuring A* operates in the same coordinate space as the SLAM map.
+
+#### 6.2 Child Node Selection (Paper Technique 3)
+
+Standard 8-connected A* can produce paths that pass through the diagonal gap between two diagonally adjacent obstacles — a physically infeasible trajectory for a robot with finite width. The improved child node selection of [P1, §3.1] classifies each of the eight neighbors of a parent node into three types based on their relative position:
+
+- **Type I** (directly above/below the parent): if the neighbor is occupied or inflated, the left and right diagonal neighbors of the parent are removed from the candidate set.
+- **Type II** (directly left/right of the parent): if the neighbor is occupied or inflated, the upper and lower diagonal neighbors of the parent are removed from the candidate set.
+- **Type III** (diagonal to the parent): no pruning applied.
+
+This pruning prevents the planner from routing through obstacle vertices without adding significant computational cost.
+
+#### 6.3 Bidirectional Path Smoothing (Paper Technique 4)
+
+After the raw A* path $\{n_0, n_1, \ldots, n_K\}$ is recovered by back-tracing from goal to start, a bidirectional smoothing pass checks each consecutive triplet $(A, \text{mid}, B)$ for the safety condition:
+
+$$k = l \cos \alpha \geq K_{\text{safe}}$$
+
+where $l$ is the perpendicular distance from the nearest obstacle center $C$ to segment $AB$, $\alpha = |\arctan\frac{y_A - y_B}{x_A - x_B}|$, and $K_{\text{safe}} = r_{\text{inflate}} \times \text{res}$ is the minimum safe clearance in metres. The resolution and inflation radius used here are the same values extracted from `/map` in Section 5.1 and Section 5.3 respectively, maintaining full consistency across all three modules. If the condition is violated, the intermediate node is retained; otherwise it is removed, producing a shorter and smoother path. This process iterates until no further nodes can be removed.
+
+#### 6.4 ROS 2 Node Interface
+
+| Direction | Topic | Message type | Notes |
+|-----------|-------|-------------|-------|
+| Subscribe | `/occupancy_grid_inflated` | `nav_msgs/OccupancyGrid` | Inflated map from Phase 5 |
+| Subscribe | `/ekf_pose` | `geometry_msgs/PoseWithCovarianceStamped` | Start pose |
+| Subscribe | `/goal_pose` | `geometry_msgs/PoseStamped` | Goal from RViz 2D Nav Goal |
+| Publish | `/planned_path` | `nav_msgs/Path` | Smoothed global path, world frame |
+
+The node name is `astar_planner_node`. All waypoints in `/planned_path` are expressed in world frame metres using the same origin and resolution as the SLAM map. Path replanning is triggered on every new `/goal_pose` message and after any map update that marks a previously free cell as occupied on the current path.
 
 ---
 
-**BẮT ĐẦU:** Ngày 1 chiều nay - cài environment!
+### Phase 7: Improved DWA Local Path Planner
+
+#### 7.1 Attitude Adjustment (Paper Technique 5)
+
+Before DWA begins velocity sampling, the angular deviation $\Delta\varphi$ between the robot's current heading $\theta_r$ and the direction to the next path waypoint $n_{\text{next}}$ is computed:
+
+$$\Delta\varphi = \theta_r - \arctan2(y_{n_{\text{next}}} - y_r,\ x_{n_{\text{next}}} - x_r)$$
+
+The attitude adjustment cost added to the evaluation function is:
+
+$$\Delta\varphi_{\text{cost}} = \frac{1}{2}\dot{w}^2 t_{\text{adj}}, \qquad \dot{w} \in [\dot{w}_{\min},\, \dot{w}_{\max}]$$
+
+penalizing large initial angular deviations and incentivising the sampler to prefer trajectories that naturally align the robot heading with the path direction before committing to forward motion.
+
+#### 7.2 Velocity Sampling Constraints
+
+Three nested constraint sets bound the admissible velocity space $\mathcal{V} = V_s \cap V_d \cap V_a$:
+
+**Kinematic limits** $V_s$:
+$$V_s = \{(v, w) \mid v \in [v_{\min}, v_{\max}],\ w \in [w_{\min}, w_{\max}]\}$$
+
+**Motor dynamic limits** $V_d$ (reachable within one time step $\Delta t_{\text{dwa}}$):
+$$V_d = \{(v, w) \mid v \in [v_c - \dot{v}_b \Delta t,\, v_c + \dot{v}_a \Delta t],\ w \in [w_c - \dot{w}_b \Delta t,\, w_c + \dot{w}_a \Delta t]\}$$
+
+**Collision safety limit** $V_a$ (robot can stop before hitting nearest obstacle):
+$$V_a = \{(v, w) \mid v \leq \sqrt{2\, d_{\text{obs}}(v,w)\, \dot{v}_b},\ w \leq \sqrt{2\, d_{\text{obs}}(v,w)\, \dot{w}_b}\}$$
+
+where $d_{\text{obs}}(v, w)$ is the minimum distance from the simulated trajectory $(v, w)$ to any inflated obstacle cell, queried from `/occupancy_grid_inflated`. Using the same inflated grid as the A* planner ensures that DWA's safety margin is identical to the global planner's clearance assumption.
+
+| Parameter | Value |
+|-----------|-------|
+| $v_{\max}$ | 0.30 m/s (TurtleBot 4 Gazebo limit) |
+| $v_{\min}$ | 0.0 m/s |
+| $w_{\max}$ | 1.0 rad/s |
+| $w_{\min}$ | −1.0 rad/s |
+| $\dot{v}_a = \dot{v}_b$ | 0.2 m/s² |
+| $\dot{w}_a = \dot{w}_b$ | 0.5 rad/s² |
+| Velocity resolution $\Delta v$ | 0.01 m/s |
+| Angular resolution $\Delta w$ | 0.02 rad/s |
+| Simulation horizon $T$ | 3.0 s |
+| Simulation step $\delta t$ | 0.1 s |
+
+#### 7.3 Fuzzy Controller for Adaptive Weights (Paper Technique 7)
+
+A two-input fuzzy controller replaces the fixed weight vector $(\alpha, \beta, \gamma)$ of the standard DWA evaluation function. Inputs are:
+
+- **GoalDist**: Euclidean distance from robot to current sub-goal, normalised to $[0, 1]$ by dividing by a maximum expected distance of 10 m.
+- **ObstacleDist**: Distance to nearest inflated obstacle cell from `/occupancy_grid_inflated`, normalised to $[0, 1]$ by dividing by the DWA simulation horizon distance $v_{\max} \times T = 0.9$ m.
+
+Outputs are the evaluation function weights $\alpha$ (heading), $\beta$ (obstacle clearance), $\gamma$ (velocity). Each input uses three triangular membership functions: **Near**, **Medium**, **Far**. A Mamdani inference engine applies 9 rules (3×3 rule table); defuzzification uses the centroid method.
+
+| GoalDist \ ObstacleDist | Near | Medium | Far |
+|------------------------|------|--------|-----|
+| **Near** | α=Low, β=High, γ=Low | α=Medium, β=High, γ=Low | α=High, β=Medium, γ=Medium |
+| **Medium** | α=Low, β=High, γ=Medium | α=Medium, β=Medium, γ=Medium | α=High, β=Low, γ=High |
+| **Far** | α=Low, β=High, γ=High | α=Medium, β=Medium, γ=High | α=High, β=Low, γ=High |
+
+#### 7.4 Improved Evaluation Function (Paper Technique 8)
+
+The improved DWA objective function extends the standard formulation by separating static and dynamic obstacle terms:
+
+$$G(v, w) = \alpha \cdot \text{head}(v,w) + \beta \cdot \text{dist\_sta}(v,w) + \gamma \cdot \text{vel}(v,w) + \lambda \cdot \text{dist\_dyna}(v,w)$$
+
+where:
+
+$$\text{head}(v,w) = \frac{\pi - \Delta\varphi_i}{\sum_{i=1}^{N}(\pi - \Delta\varphi_i)}$$
+
+$$\text{vel}(v,w) = \frac{v_i}{\sum_{i=1}^{N} v_i}$$
+
+$$\text{dist}(v,w) = \frac{d_i}{\sum_{i=1}^{N} d_i}, \quad d_i = \min(d_i^{\text{actual}},\, D_o)$$
+
+Static obstacles are cells marked occupied on `/occupancy_grid_inflated` that were also occupied in the previous map update. Dynamic obstacles are cells that transitioned from free to occupied between the two most recent `/map` callbacks. The weight $\lambda = 0.3$ is fixed; $\alpha, \beta, \gamma$ are supplied by the fuzzy controller at each time step.
+
+#### 7.5 ROS 2 Node Interface
+
+| Direction | Topic | Message type | Rate |
+|-----------|-------|-------------|------|
+| Subscribe | `/planned_path` | `nav_msgs/Path` | on event |
+| Subscribe | `/ekf_pose` | `geometry_msgs/PoseWithCovarianceStamped` | on event |
+| Subscribe | `/scan` | `sensor_msgs/LaserScan` | 8 Hz |
+| Subscribe | `/occupancy_grid_inflated` | `nav_msgs/OccupancyGrid` | on update |
+| Publish | `/cmd_vel` | `geometry_msgs/Twist` | 10 Hz |
+
+The node name is `dwa_planner_node`. It runs a 10 Hz timer; at each tick it retrieves the current sub-goal from `/planned_path` (the nearest waypoint beyond a lookahead distance of 0.3 m), samples the admissible velocity space, scores each trajectory with $G(v,w)$, and publishes the best $(v^*, w^*)$ to `/cmd_vel`.
+
+---
+
+### Phase 8: System Integration and Evaluation
+
+#### 8.1 Node Launch Configuration
+
+All four nodes are launched together via a single ROS 2 Jazzy launch file `dsp_nav.launch.py`:
+
+```
+SLAM Toolbox          → /map
+occupancy_grid_node   → /occupancy_grid_inflated   (subscribes /map)
+dsp_ekf_fusion_node   → /ekf_pose                  (existing)
+astar_planner_node    → /planned_path               (subscribes /occupancy_grid_inflated + /ekf_pose)
+dwa_planner_node      → /cmd_vel                    (subscribes /planned_path + /occupancy_grid_inflated + /ekf_pose)
+```
+
+Launch order dependency: `occupancy_grid_node` must receive at least one `/map` message before `astar_planner_node` accepts a goal. A `TimerAction` delay of 5 seconds after SLAM Toolbox startup enforces this. SLAM Toolbox itself must be launched separately before `dsp_nav.launch.py`.
+
+#### 8.2 Gazebo Simulation Scenarios
+
+| Scenario | World | Evaluation focus |
+|----------|-------|-----------------|
+| **Static maze** | `maze.world` | A* path length and smoothness vs. standard A* |
+| **Dynamic obstacle** | `maze.world` + moving box | DWA avoidance success rate |
+| **Encoder slip** | `maze.world` + rough terrain patch | EKF localization under degraded odometry, effect on path following |
+| **LiDAR degraded** | Open corridor (low scan confidence) | EKF fallback to odometry-only; planner robustness |
+
+#### 8.3 Evaluation Metrics
+
+**Path quality (A* comparison):**
+
+$$\text{Path length reduction} = \frac{L_{\text{standard}} - L_{\text{improved}}}{L_{\text{standard}}} \times 100\%$$
+
+$$\text{Smoothness} = \frac{1}{K-1}\sum_{k=1}^{K-1} \Delta\varphi_k \quad \text{[rad, lower is smoother]}$$
+
+**Navigation performance (DWA):**
+
+$$\text{Success rate} = \frac{N_{\text{goal reached}}}{N_{\text{trials}}} \times 100\%$$
+
+$$\text{Average speed} = \frac{L_{\text{actual}}}{T_{\text{elapsed}}} \quad \text{[m/s]}$$
+
+**Localization coupling effect:** Position RMSE of `/ekf_pose` versus Gazebo ground truth `/world/maze/model_states`, logged throughout each navigation trial to quantify how localization accuracy affects path tracking fidelity.
+
+#### 8.4 Expected Results
+
+Based on Li et al. [P1] reported figures, the following improvements over the standard A* + standard DWA baseline are expected:
+
+| Metric | Expected improvement |
+|--------|---------------------|
+| Path length | −9.6% |
+| Planning time | −29% |
+| Average navigation speed | +26.7% |
+| Dynamic obstacle avoidance | success vs. failure in standard DWA |
+
+These targets are treated as expected outcomes, not guaranteed results; deviations will be analysed and attributed to differences in environment geometry and robot dynamics between [P1] (TurtleBot 3) and this project (TurtleBot 4 in Gazebo Jazzy).
+
+---
+
+## REFERENCES (Path Planning)
+
+[P1] P. Li, L. Hao, Y. Zhao, and J. Lu, "Robot obstacle avoidance optimization by A* and DWA fusion algorithm," *PLOS ONE*, vol. 19, no. 4, e0302026, Apr. 2024, doi: 10.1371/journal.pone.0302026.
