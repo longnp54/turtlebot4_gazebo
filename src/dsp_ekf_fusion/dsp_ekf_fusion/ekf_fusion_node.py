@@ -129,7 +129,7 @@ class MultiSensorEKF(Node):
                                  self.get_parameter('amcl_topic').value,
                                  self.amcl_callback, amcl_qos)
 
-        self.timer = self.create_timer(0.5, self.publish_state)
+        self.timer = self.create_timer(0.1, self.publish_state)
         self.get_logger().info('dsp_ekf_fusion node started.')
 
     # ------------------------------------------------------------------

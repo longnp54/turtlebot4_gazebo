@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 
 import rclpy
 from nav_msgs.msg import OccupancyGrid
@@ -50,37 +51,28 @@ class OccupancyGridNode(Node):
         radius_m = float(self.get_parameter('inflation_radius_m').value)
         radius_cells = max(1, int(math.ceil(radius_m / resolution)))
 
-        # Gradient cost map: actual obstacle=100, inflation zone=50..99, free=0
-        cost_map = np.zeros((height, width), dtype=np.int16)
-        cost_map[occupied] = 100
+        # Distance (in cells) from each free cell to nearest occupied cell
+        dist_cells = distance_transform_edt(~occupied).astype(float)
 
-        occupied_cells = np.argwhere(occupied)
-        for row, col in occupied_cells:
-            row_min = max(0, row - radius_cells)
-            row_max = min(height - 1, row + radius_cells)
-            col_min = max(0, col - radius_cells)
-            col_max = min(width - 1, col + radius_cells)
-            for r in range(row_min, row_max + 1):
-                for c in range(col_min, col_max + 1):
-                    dist_sq = (r - row) ** 2 + (c - col) ** 2
-                    if dist_sq <= radius_cells ** 2:
-                        dist = math.sqrt(dist_sq)
-                        # 100 at obstacle surface → 50 at radius edge
-                        cell_cost = max(50, int(100 - 50 * dist / radius_cells))
-                        if cost_map[r, c] < cell_cost:
-                            cost_map[r, c] = cell_cost
+        # Gradient cost: 100 at obstacle, linear decay to 50 at radius edge, 0 beyond
+        with np.errstate(invalid='ignore'):
+            cost_map = np.where(
+                occupied,
+                100,
+                np.where(
+                    dist_cells < radius_cells,
+                    np.clip((100 - 50 * dist_cells / radius_cells).astype(int), 50, 99),
+                    0,
+                ),
+            ).astype(np.int16)
+
+        # Mark unknown cells as -1
+        cost_map[unknown] = -1
 
         result = OccupancyGrid()
         result.header = msg.header
         result.info = msg.info
-        flat_cost = cost_map.reshape(-1)
-        flat_unknown = unknown.reshape(-1)
-        result.data = []
-        for idx in range(height * width):
-            if flat_unknown[idx]:
-                result.data.append(-1)
-            else:
-                result.data.append(int(flat_cost[idx]))
+        result.data = cost_map.reshape(-1).tolist()
         return result
 
 

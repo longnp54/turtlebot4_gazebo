@@ -34,6 +34,7 @@ class AStarPlannerNode(Node):
         self.declare_parameter('path_deviation_threshold', 0.35)
 
         self._grid_msg: OccupancyGrid | None = None
+        self._grid_data: np.ndarray | None = None
         self._start_pose: PoseWithCovarianceStamped | None = None
         self._goal_pose: PoseStamped | None = None
         self._current_path: Path | None = None
@@ -50,6 +51,7 @@ class AStarPlannerNode(Node):
 
     def grid_callback(self, msg: OccupancyGrid) -> None:
         self._grid_msg = msg
+        self._grid_data = np.array(msg.data, dtype=np.int16).reshape((msg.info.height, msg.info.width))
         self._try_plan()
 
     def start_callback(self, msg: PoseWithCovarianceStamped) -> None:
@@ -109,7 +111,8 @@ class AStarPlannerNode(Node):
         if width <= 0 or height <= 0:
             return None
 
-        data = np.array(grid_msg.data, dtype=np.int16).reshape((height, width))
+        data = self._grid_data if self._grid_data is not None else \
+            np.array(grid_msg.data, dtype=np.int16).reshape((height, width))
 
         start = self._world_to_grid(start_pose.pose.pose.position.x, start_pose.pose.pose.position.y, grid_msg)
         goal = self._world_to_grid(goal_pose.pose.position.x, goal_pose.pose.position.y, grid_msg)

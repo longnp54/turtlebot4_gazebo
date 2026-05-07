@@ -104,9 +104,19 @@ class DWAPlannerNode(Node):
         pose_y = float(self._pose.pose.pose.position.y)
         target_angle = math.atan2(ty - pose_y, tx - pose_x)
         heading_diff = abs(self._wrap_angle(target_angle - self._yaw_from_pose(self._pose)))
-        effective_v_max = v_max if heading_diff <= align_threshold else 0.0
 
-        v_samples = np.linspace(0.0, effective_v_max, 6)
+        # Cache scoring params once — avoid repeated get_parameter inside inner loop
+        self._traj_dt = float(self.get_parameter('trajectory_dt').value)
+        self._traj_horizon = float(self.get_parameter('trajectory_horizon').value)
+        self._col_horizon = float(self.get_parameter('collision_horizon').value)
+        self._col_threshold = int(self.get_parameter('collision_cost_threshold').value)
+        self._unknown_free = bool(self.get_parameter('treat_unknown_as_free').value)
+
+        if heading_diff > align_threshold:
+            # Rotate-only: skip forward samples entirely
+            v_samples = np.array([0.0])
+        else:
+            v_samples = np.linspace(0.0, v_max, 6)
         w_samples = np.linspace(-w_max, w_max, 21)
 
         best_score = float('inf')
@@ -156,28 +166,64 @@ class DWAPlannerNode(Node):
             self._cmd_publisher.publish(twist)
 
     def _select_target_point(self) -> tuple[float, float] | None:
+        """Pure-pursuit lookahead: intersect a circle of radius lookahead with path segments.
+        This guarantees the target always lies exactly on the path arc, so curved
+        paths are tracked smoothly instead of cut as straight lines."""
         assert self._path is not None and self._pose is not None
-        pose_x = float(self._pose.pose.pose.position.x)
-        pose_y = float(self._pose.pose.pose.position.y)
+        rx = float(self._pose.pose.pose.position.x)
+        ry = float(self._pose.pose.pose.position.y)
         lookahead = float(self.get_parameter('lookahead_distance').value)
 
-        # Find the closest waypoint on the path to the robot's current position
+        poses = self._path.poses
+        if not poses:
+            return None
+
+        # Find the closest waypoint index so we only search forward on the path
         closest_idx = 0
         min_d = float('inf')
-        for i, p in enumerate(self._path.poses):
-            d = math.hypot(float(p.pose.position.x) - pose_x, float(p.pose.position.y) - pose_y)
+        for i, p in enumerate(poses):
+            d = math.hypot(float(p.pose.position.x) - rx, float(p.pose.position.y) - ry)
             if d < min_d:
                 min_d = d
                 closest_idx = i
 
-        # From the closest waypoint, advance until distance >= lookahead
-        for i in range(closest_idx, len(self._path.poses)):
-            dx = float(self._path.poses[i].pose.position.x) - pose_x
-            dy = float(self._path.poses[i].pose.position.y) - pose_y
-            if math.hypot(dx, dy) >= lookahead:
-                return float(self._path.poses[i].pose.position.x), float(self._path.poses[i].pose.position.y)
+        # Walk path segments from closest waypoint; find the farthest intersection
+        # of each segment with the lookahead circle — pure-pursuit carrot point.
+        target: tuple[float, float] | None = None
+        for i in range(closest_idx, len(poses) - 1):
+            ax = float(poses[i].pose.position.x)
+            ay = float(poses[i].pose.position.y)
+            bx = float(poses[i + 1].pose.position.x)
+            by = float(poses[i + 1].pose.position.y)
 
-        last = self._path.poses[-1]
+            dx, dy = bx - ax, by - ay
+            fx, fy = ax - rx, ay - ry
+            a = dx * dx + dy * dy
+            if a < 1e-10:
+                continue
+            b = 2.0 * (fx * dx + fy * dy)
+            c = fx * fx + fy * fy - lookahead * lookahead
+            disc = b * b - 4.0 * a * c
+            if disc < 0.0:
+                continue
+
+            sqrt_disc = math.sqrt(disc)
+            # t2 is the farther intersection along the segment direction
+            t = (-b + sqrt_disc) / (2.0 * a)
+            if 0.0 <= t <= 1.0:
+                target = (ax + t * dx, ay + t * dy)
+                # keep searching: a later segment may push the carrot further ahead
+            elif target is None:
+                # segment endpoint as fallback if carrot not yet found
+                t = max(0.0, min(1.0, (-b - sqrt_disc) / (2.0 * a)))
+                if 0.0 <= t <= 1.0:
+                    target = (ax + t * dx, ay + t * dy)
+
+        if target is not None:
+            return target
+
+        # Fallback: last waypoint (robot is near the goal)
+        last = poses[-1]
         return float(last.pose.position.x), float(last.pose.position.y)
 
     def _score_trajectory(self, v: float, w: float, target: tuple[float, float]) -> float:
@@ -186,25 +232,19 @@ class DWAPlannerNode(Node):
         x = float(self._pose.pose.pose.position.x)
         y = float(self._pose.pose.pose.position.y)
         yaw = self._yaw_from_pose(self._pose)
-        dt = float(self.get_parameter('trajectory_dt').value)
-        horizon = float(self.get_parameter('trajectory_horizon').value)
-        collision_horizon = float(self.get_parameter('collision_horizon').value)
-        steps = max(1, int(horizon / dt))
-        collision_steps = max(1, int(collision_horizon / dt))
+        steps = max(1, int(self._traj_horizon / self._traj_dt))
+        collision_steps = max(1, int(self._col_horizon / self._traj_dt))
 
         for i in range(steps):
-            x += v * math.cos(yaw) * dt
-            y += v * math.sin(yaw) * dt
-            yaw = self._wrap_angle(yaw + w * dt)
-            # Only check collision within collision_horizon — avoids freezing near walls
+            x += v * math.cos(yaw) * self._traj_dt
+            y += v * math.sin(yaw) * self._traj_dt
+            yaw = self._wrap_angle(yaw + w * self._traj_dt)
             if i < collision_steps and self._grid is not None and self._is_occupied(self._grid, x, y):
                 return float('inf')
 
-        # Score by final distance to target (not min — prevents circular trajectories)
         final_dist = math.hypot(target[0] - x, target[1] - y)
         target_heading = math.atan2(target[1] - y, target[0] - x)
         heading_error = abs(self._wrap_angle(target_heading - yaw))
-
         return 5.0 * final_dist + 2.0 * heading_error - 1.0 * v
 
     def _is_occupied(self, grid: OccupancyGrid, x: float, y: float) -> bool:
@@ -218,9 +258,8 @@ class DWAPlannerNode(Node):
             return True
         value = int(grid.data[row * grid.info.width + col])
         if value < 0:
-            return not bool(self.get_parameter('treat_unknown_as_free').value)
-        threshold = int(self.get_parameter('collision_cost_threshold').value)
-        return value >= threshold
+            return not self._unknown_free
+        return value >= self._col_threshold
 
     def _yaw_from_pose(self, msg: PoseWithCovarianceStamped) -> float:
         q = msg.pose.pose.orientation
