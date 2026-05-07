@@ -28,10 +28,14 @@ class AStarPlannerNode(Node):
         self.declare_parameter('start_topic', '/ekf_pose')
         self.declare_parameter('goal_topic', '/goal_pose')
         self.declare_parameter('path_topic', '/planned_path')
+        # Only replan when robot moves at least this far from the previous replan start
+        self.declare_parameter('replan_distance_threshold', 0.30)
 
         self._grid_msg: OccupancyGrid | None = None
         self._start_pose: PoseWithCovarianceStamped | None = None
         self._goal_pose: PoseStamped | None = None
+        self._last_replan_x: float = float('nan')
+        self._last_replan_y: float = float('nan')
 
         self._publisher = self.create_publisher(Path, self.get_parameter('path_topic').value, 10)
 
@@ -42,38 +46,39 @@ class AStarPlannerNode(Node):
         self.get_logger().info('astar_planner_node started.')
 
     def grid_callback(self, msg: OccupancyGrid) -> None:
-        self.get_logger().info('Received grid message')
         self._grid_msg = msg
         self._try_plan()
 
     def start_callback(self, msg: PoseWithCovarianceStamped) -> None:
-        self.get_logger().info('Received start pose')
         self._start_pose = msg
+        if self._goal_pose is None:
+            return
+        x = msg.pose.pose.position.x
+        y = msg.pose.pose.position.y
+        threshold = float(self.get_parameter('replan_distance_threshold').value)
+        dist = math.hypot(x - self._last_replan_x, y - self._last_replan_y)
+        if not math.isnan(self._last_replan_x) and dist < threshold:
+            return  # robot hasn't moved enough — skip replan
         self._try_plan()
 
     def goal_callback(self, msg: PoseStamped) -> None:
-        self.get_logger().info('Received goal pose')
+        self.get_logger().info('Received goal pose — forcing replan.')
         self._goal_pose = msg
+        self._last_replan_x = float('nan')  # force immediate replan
         self._try_plan()
 
     def _try_plan(self) -> None:
-        if self._grid_msg is None:
-            self.get_logger().info('Waiting for grid message')
-            return
-        if self._start_pose is None:
-            self.get_logger().info('Waiting for start pose')
-            return
-        if self._goal_pose is None:
-            self.get_logger().info('Waiting for goal pose')
+        if self._grid_msg is None or self._start_pose is None or self._goal_pose is None:
             return
 
-        self.get_logger().info('Planning path...')
         path = self._plan_path(self._grid_msg, self._start_pose, self._goal_pose)
         if path is not None:
             self.get_logger().info('Path planned successfully')
             self._publisher.publish(path)
+            self._last_replan_x = self._start_pose.pose.pose.position.x
+            self._last_replan_y = self._start_pose.pose.pose.position.y
         else:
-            self.get_logger().warn('Failed to plan path')
+            self.get_logger().warn('Failed to plan path', throttle_duration_sec=2.0)
 
     def _plan_path(
         self,
@@ -87,12 +92,24 @@ class AStarPlannerNode(Node):
             return None
 
         data = np.array(grid_msg.data, dtype=np.int16).reshape((height, width))
+
         start = self._world_to_grid(start_pose.pose.pose.position.x, start_pose.pose.pose.position.y, grid_msg)
         goal = self._world_to_grid(goal_pose.pose.position.x, goal_pose.pose.position.y, grid_msg)
         if start is None or goal is None:
             return None
-        if not self._is_free(data, start) or not self._is_free(data, goal):
-            return None
+
+        # Snap start/goal to nearest free cell if they land in an inflated zone
+        if not self._is_free(data, start):
+            start = self._nearest_free_cell(data, start)
+            if start is None:
+                self.get_logger().warn('Start cell blocked and no free neighbor found.')
+                return None
+
+        if not self._is_free(data, goal):
+            goal = self._nearest_free_cell(data, goal)
+            if goal is None:
+                self.get_logger().warn('Goal cell blocked and no free neighbor found.')
+                return None
 
         came_from: dict[GridPoint, GridPoint] = {}
         g_score: dict[GridPoint, float] = {start: 0.0}
@@ -124,6 +141,18 @@ class AStarPlannerNode(Node):
                     priority = tentative_g + self._heuristic(neighbor, goal)
                     heapq.heappush(open_set, (priority, counter, neighbor))
 
+        return None
+
+    def _nearest_free_cell(self, data: np.ndarray, cell: GridPoint) -> GridPoint | None:
+        """BFS outward from cell until a free cell is found."""
+        for radius in range(1, 30):
+            for dr in range(-radius, radius + 1):
+                for dc in range(-radius, radius + 1):
+                    if abs(dr) != radius and abs(dc) != radius:
+                        continue
+                    candidate = GridPoint(cell.row + dr, cell.col + dc)
+                    if self._is_free(data, candidate):
+                        return candidate
         return None
 
     def _build_path(self, came_from: dict[GridPoint, GridPoint], current: GridPoint, grid_msg: OccupancyGrid) -> Path:
@@ -210,8 +239,7 @@ class AStarPlannerNode(Node):
     def _is_free(self, data: np.ndarray, cell: GridPoint) -> bool:
         if cell.row < 0 or cell.col < 0 or cell.row >= data.shape[0] or cell.col >= data.shape[1]:
             return False
-        value = int(data[cell.row, cell.col])
-        return value < 50  # Allow free (0) and unknown (-1), block occupied (>=50)
+        return int(data[cell.row, cell.col]) < 50  # 0=free, -1=unknown allowed; >=50 blocked
 
     def _world_to_grid(self, x: float, y: float, grid_msg: OccupancyGrid) -> GridPoint | None:
         origin = grid_msg.info.origin.position
