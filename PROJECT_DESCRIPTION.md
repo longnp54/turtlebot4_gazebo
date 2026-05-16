@@ -117,21 +117,22 @@ $$\mathbf{Q}_{\mathrm{base}} = \mathrm{diag}(10^{-6}, 10^{-6}, 6.25 \times 10^{-
 
 This ensures that a 18 ms prediction step accumulates more covariance than a 14 ms step, proportionally.
 
-#### 2.4 Measurement Models: Three Complementary Sensors
+#### 2.4 Control Input and Measurement Models
 
-**Sensor 1: Wheel Encoder Odometry**
+**Control Input 1: Wheel Encoder Odometry**
 
 Wheel encoder pulses are integrated to produce linear and angular velocity estimates:
 
-$$\mathbf{z}_k^{\mathrm{enc}} = \begin{bmatrix} v_k \\ \omega_k \end{bmatrix}, \quad \mathbf{H}_{\mathrm{enc}} = \begin{bmatrix} 0 & 0 & 0 \\ 0 & 0 & 1 \end{bmatrix}$$
+$$\mathbf{u}_k = \begin{bmatrix} v_k \\ \omega_k \end{bmatrix}$$
 
-The observation matrix $\mathbf{H}_{\mathrm{enc}}$ has shape $(2, 3)$ and selects the angular velocity from the state. Initial noise covariance is:
+Unlike typical EKF formulations, the encoder velocity $(v_k, \omega_k)$ is used as a **control input** (not a measurement) to directly drive the kinematic prediction step. The state vector only contains pose $\mathbf{x} = [x, y, \theta]^T$, not velocities. Therefore:
+- **No H matrix** for encoder (state does not contain v, ω)
+- **No measurement update** (no innovation, no Kalman gain adjustment)
+- **Direct integration** into the nonlinear process model (Section 2.2)
 
-$$\mathbf{R}_{\mathrm{enc}}^{(0)} = \begin{bmatrix} (0.02 \, \mathrm{m/s})^2 & 0 \\ 0 & (0.05 \, \mathrm{rad/s})^2 \end{bmatrix}$$
+Instead of adaptive measurement noise, encoder uncertainty is captured through **adaptive process noise covariance** (Section 2.8), which scales with terrain slip conditions by comparing $\omega_{\mathrm{enc}}$ vs $\omega_{\mathrm{imu}}$ discrepancy.
 
-This baseline is determined from stationary characterization tests. Under adaptive estimation (Section 2.6), $\mathbf{R}_{\mathrm{enc}}$ may increase 2–3× on rough terrain due to wheel slip.
-
-**Sensor 2: IMU Gyroscope**
+**Measurement 1: IMU Gyroscope**
 
 The IMU gyroscope provides a direct measurement of heading rate, independent of encoder data. This provides complementary evidence for heading estimation:
 
@@ -143,9 +144,9 @@ $$R_{\mathrm{imu}}^{(0)} = (0.01 \, \mathrm{rad/s})^2$$
 
 derived from Allan deviation analysis during stationary calibration. Gyroscope bias drift (e.g., $\dot{\beta} = 0.01$ rad/s² over 10 minutes) is treated as slowly-varying model uncertainty absorbed into $\mathbf{Q}_{\mathrm{base}}$ rather than augmenting the state vector, following Camurri et al. [4].
 
-**Sensor 3: LiDAR Scan-Matching**
+**Measurement 2: LiDAR Scan-Matching (via AMCL)**
 
-A laser rangefinder performs full 270° scans at ~8–10 Hz. Each scan is aligned to a pre-built occupancy grid map using the Iterative Closest Point (ICP) algorithm, producing an absolute position correction in world frame:
+A laser rangefinder performs full 270° scans at ~8–10 Hz. The scan is processed by the AMCL (Adaptive Monte Carlo Localization) module, which performs scan-matching against a pre-built occupancy grid map using the Iterative Closest Point (ICP) algorithm. AMCL produces an absolute position estimate in world frame, which is then used to update the EKF state:
 
 $$\mathbf{z}_k^{\mathrm{lidar}} = \begin{bmatrix} \Delta x_k \\ \Delta y_k \end{bmatrix}, \quad \mathbf{H}_{\mathrm{lidar}} = \begin{bmatrix} 1 & 0 & 0 \\ 0 & 1 & 0 \end{bmatrix}$$
 
@@ -200,19 +201,18 @@ $$\hat{\mathbf{R}}_k = Q \Lambda_{\text{clipped}} Q^\top, \quad \Lambda_{\text{c
 
 where $Q$ is the eigenvector matrix of the MLE estimate.
 
-**Window Sizes**: Different sensors require different window durations to balance estimator variance vs. responsiveness:
+**Window Sizes**: Different measurement sensors require different window durations to balance estimator variance vs. responsiveness:
 
-- **Encoder**: $N_{\mathrm{enc}} = 30$ samples → covers ~0.5 s at 60 Hz
 - **IMU**: $N_{\mathrm{imu}} = 30$ samples → covers ~0.5 s at 60 Hz
-- **LiDAR**: $N_{\mathrm{lidar}} = 10$ samples → covers ~1.0–1.25 s at 8–10 Hz
+- **LiDAR**: Confidence-based scaling (no buffer window, see Section 2.4)
 
-Once a window is fully populated, the MLE estimate replaces the prior $\mathbf{R}_k$ in the filter.
+Once the IMU buffer is fully populated, the MLE estimate replaces the prior $R_{\mathrm{imu}}$ in the filter. For encoder process noise adaptation, see Section 2.8.
 
-**Dual-Adaptation for LiDAR**: The MLE estimate and confidence-based covariance are blended with a fixed blend factor:
+**LiDAR Covariance**: Unlike IMU, LiDAR measurement noise does not use MLE adaptation. Instead, it scales inversely with scan-matching confidence as described in Section 2.4:
 
-$$\hat{\mathbf{R}}_{\mathrm{lidar},k} = \alpha \hat{\mathbf{R}}_{\mathrm{MLE},k} + (1-\alpha) \mathbf{R}_{\mathrm{lidar},k}^{\mathrm{conf}}, \quad \alpha = 0.5$$
+$$\mathbf{R}_{\mathrm{lidar},k} = \frac{\sigma_{\mathrm{base}}^2}{c_k^2} \mathbf{I}_2$$
 
-This ensures both statistical evidence (from innovations) and domain knowledge (from ICP quality) contribute to the final estimate.
+This avoids biased innovations in degenerate geometries (featureless hallways) where empirical innovation statistics may not represent true measurement quality.
 
 #### 2.7 Filter Consistency Monitoring via Normalized Innovation Squared
 
@@ -221,57 +221,106 @@ To diagnose whether the filter is well-tuned (consistent), the Normalized Innova
 $$\mathrm{NIS}_k = \tilde{\mathbf{y}}_k^\top \mathbf{S}_k^{-1} \tilde{\mathbf{y}}_k$$
 
 If the filter is correctly specified, $\mathrm{NIS}_k$ follows a $\chi^2$ distribution with $\dim(\mathbf{z}_k)$ degrees of freedom. For example:
-- Encoder update (2D measurement) → NIS ~ $\chi^2_2$ 
-- IMU update (scalar) → NIS ~ $\chi^2_1$
-- LiDAR update (2D measurement) → NIS ~ $\chi^2_2$
+- IMU update (scalar heading) → NIS ~ $\chi^2_1$
+- LiDAR update (2D position) → NIS ~ $\chi^2_2$
 
 Under correct tuning, $\mathrm{NIS}_k$ should fall within the 5th–95th percentile bounds at least 90% of the time. If NIS values are persistently high, the filter is "overconfident" (underestimated noise). If persistently low, the filter is "underconfident" (overestimated noise). Monitoring NIS provides real-time diagnostic feedback on filter calibration.
+
+#### 2.8 Adaptive Process Noise via Encoder-IMU Discrepancy
+
+Since encoder provides only velocity inputs (not measurements), uncertainty scaling is achieved through adaptive process noise. The key insight is detecting **wheel slip** by comparing encoder heading rate vs IMU heading rate:
+
+$$\Delta \omega_k = \omega_k^{\mathrm{enc}} - \omega_k^{\mathrm{imu}}$$
+
+When the robot drives on rough terrain or encounters wheel slip, $\Delta \omega_k$ becomes large. A sliding window of $N_{\mathrm{slip}} = 30$ discrepancy values is maintained:
+
+$$Q_{\theta,k}^{\mathrm{adaptive}} = \max\left(\text{mean}(\Delta \omega_k^2), Q_{\theta,\mathrm{nominal}}\right)$$
+
+This adaptive $Q_\theta$ is then blended with the nominal process noise:
+
+$$\mathbf{Q}_k[2,2] = (1 - \alpha_{\mathrm{blend}}) \cdot \mathbf{Q}_k[2,2] + \alpha_{\mathrm{blend}} \cdot Q_{\theta,k}^{\mathrm{adaptive}}, \quad \alpha_{\mathrm{blend}} = 0.15$$
+
+**Physical Interpretation**: When wheel slip is detected (large $\Delta \omega$), heading process noise increases, making the filter less confident in its dead-reckoned heading. The IMU measurement then has greater influence during updates. This is the primary mechanism for handling variable terrain conditions without requiring explicit terrain classification.
 
 ---
 
 ### Implementation: Event-Driven Asynchronous Fusion
 
-#### 3.1 Event-Driven Execution Model
+#### 3.1 Event-Driven Asynchronous Execution Model
 
-Rather than running on a fixed clock, the filter processes measurements in timestamp order as they arrive. This follows the NUDREKF model of Luque-Sola et al. [1]:
+Rather than running on a fixed clock, the filter processes sensor events as they arrive in timestamp order. Three independent callbacks handle each data stream:
 
-1. **Event**: A measurement from sensor $s$ arrives with hardware timestamp $t_k^{(s)}$
-2. **Prediction**: Compute $\Delta t_k = t_k^{(s)} - t_{k-1}$ from consecutive timestamps
-3. **State Propagation**: Execute the prediction step using the actual $\Delta t_k$
-4. **Conditional Update**: Execute the update step only if the event carries a valid measurement from $s$
+**Encoder Event** (`odom_callback`):
+1. Receive velocity measurements $(v_k, \omega_k)$ with hardware timestamp $t_k^{\mathrm{enc}}$
+2. Compute inter-arrival interval: $\Delta t_k = t_k^{\mathrm{enc}} - t_{k-1}$
+3. **Prediction step only**: Propagate state and covariance using the kinematic model
+4. Detect wheel slip: Append $(\omega_k^{\mathrm{enc}} - \omega_k^{\mathrm{imu}})$ to discrepancy buffer
+5. When buffer full: Adapt $\mathbf{Q}_\theta$ via Eq. Section 2.8
 
-An availability flag $\delta_k^{(s)} \in \{0, 1\}$ indicates whether sensor $s$ has a measurement at step $k$. This allows natural handling of missing measurements or different update rates.
+**IMU Event** (`imu_callback`):
+1. Receive angular velocity $\omega_k^{\mathrm{imu}}$ with timestamp $t_k^{\mathrm{imu}}$
+2. Compute inter-arrival interval: $\Delta t_k = t_k^{\mathrm{imu}} - t_{k-1}^{\mathrm{imu}}$
+3. **Integration step** (dead-reckoning): $\hat{\theta}_k^{\mathrm{imu}} = \hat{\theta}_{k-1}^{\mathrm{imu}} + \omega_k^{\mathrm{imu}} \Delta t_k$ (propagate external estimate)
+4. **Update step**: Correct EKF heading using $H_{\mathrm{imu}} = [0, 0, 1]$ with measurement $z_k = \hat{\theta}_k^{\mathrm{imu}}$
+5. When innovation buffer full: Adapt $R_{\mathrm{imu}}$ via Eq. Section 2.6 (MLE method)
 
-#### 3.2 Adaptive Process Noise Scaling
+**LiDAR Event** (`amcl_callback`):
+1. Receive absolute position $(x_k^{\mathrm{amcl}}, y_k^{\mathrm{amcl}})$ from AMCL (scan-matched position) with confidence $c_k$
+2. **Sanity check**: If $c_k < 0.3$, skip update (measurement too unreliable)
+3. **Update step only**: Correct EKF position using $H_{\mathrm{lidar}} = \begin{bmatrix} 1 & 0 & 0 \\ 0 & 1 & 0 \end{bmatrix}$ with measurement $\mathbf{z}_k = [x_k^{\mathrm{amcl}}, y_k^{\mathrm{amcl}}]^T$
+4. Measurement noise scales inversely with confidence: $R_{\mathrm{lidar},k} = \frac{\sigma_{\mathrm{base}}^2}{c_k^2}$
 
-A critical feature is that process noise is scaled to match the actual prediction interval:
+An availability flag $\delta_k^{(s)} \in \{0, 1\}$ implicitly handles missing measurements: if a sensor event does not occur at time $k$, its callback is not invoked, and neither prediction nor update is performed. This naturally accommodates different sampling rates (60 Hz encoder/IMU vs 8–10 Hz LiDAR) and measurement dropouts.
 
+#### 3.2 Dual Process Noise Adaptation: Time-Scaling and Terrain Sensitivity
+
+The process noise matrix incorporates two sources of uncertainty adaptation:
+
+**Temporal Scaling** (per prediction step):
 $$\mathbf{Q}_k = \Delta t_k \cdot \mathbf{Q}_{\mathrm{base}}$$
 
-If $\Delta t_k = 18$ ms, the filter accumulates more process noise than if $\Delta t_k = 14$ ms, reflecting physical reality: longer prediction intervals span more time, so uncertainty grows more.
+This ensures longer inter-arrival times accumulate proportionally more covariance. For example, an 18 ms prediction step allows more uncertainty growth than a 14 ms step, reflecting physical reality that the robot drifts more over longer horizons.
 
-#### 3.3 Adaptive Noise Covariance Window Management
+**Terrain Sensitivity Adaptation** (per encoder event, when buffer fills):
+$$\mathbf{Q}_k[2,2] = (1 - \alpha_{\mathrm{blend}}) \cdot \mathbf{Q}_k[2,2] + \alpha_{\mathrm{blend}} \cdot \max(\text{mean}(\Delta\omega^2), Q_{\theta,\mathrm{nom}}), \quad \alpha_{\mathrm{blend}} = 0.15$$
 
-After each sensor update, the innovation is appended to that sensor's sliding buffer. When the buffer reaches capacity (e.g., 30 samples for encoder), the MLE adaptation is triggered:
+where $\Delta\omega$ is the encoder-IMU heading rate discrepancy. When the robot encounters wheel slip (rough terrain), $\mathbf{Q}_\theta$ automatically increases, signaling the filter that heading estimates are less reliable and measurement corrections (from IMU and LiDAR) should carry greater weight.
+
+Combined, these mechanisms provide both **correct time accounting** (NUDREKF innovation) and **automatic terrain adaptation** (wheel slip detection).
+
+#### 3.3 Measurement Noise Adaptation via Innovation Buffers
+
+**IMU Measurement Noise Adaptation**:
+
+After each IMU update, the heading innovation is appended to a sliding buffer. When the buffer reaches capacity ($N_{\mathrm{imu}} = 30$ samples), MLE-based adaptation is triggered:
 
 ```
-if len(buffer) == max_len:
-    estimate adaptive R from innovations
-    clip to positive definite
-    blend with domain knowledge (e.g., confidence)
+if len(innovation_buffer) == 30:
+    R_imu_mle = mean(innovations²) - H @ P @ H^T
+    clip eigenvalues to [1e-6, ∞)
+    R_imu = blend(R_imu_current, R_imu_mle, α=0.15)
     apply to filter
 ```
+
+This allows the filter to automatically upscale $R_{\mathrm{imu}}$ if IMU measurements are noisier than initially calibrated (e.g., due to vibration or temperature drift).
+
+**LiDAR Measurement Noise**:
+
+LiDAR noise is set inversely proportional to scan-matching confidence (Section 2.4). No innovation-based adaptation is performed; instead, confidence scores from AMCL guide the noise covariance. This is more robust than MLE for LiDAR since innovations can be biased in geometrically degenerate environments (long hallways with featureless walls).
 
 ---
 
 ### Sensor Characterization
 
-#### 4.1 Encoder Noise Under Varying Terrain
+#### 4.1 Encoder Behavior and Wheel Slip Detection
 
-Static characterization (robot stationary, commanded zero velocity) yields baseline noise. Constant-velocity tests on different terrains show:
+Rather than treating encoder uncertainty through measurement noise, the filter detects wheel slip by monitoring the discrepancy between encoder angular velocity ($\omega_{\mathrm{enc}}$) and IMU gyroscope ($\omega_{\mathrm{imu}}$):
 
-- **Smooth floor**: $\sigma_v = 0.02$ m/s, $\sigma_\omega = 0.05$ rad/s
-- **Rough carpet with slip**: Noise increases 2–3×, $\sigma_v = 0.04–0.06$ m/s
+**Characterization tests**:
+- **Smooth floor** (no slip): $|\omega_{\mathrm{enc}} - \omega_{\mathrm{imu}}| < 0.02$ rad/s (negligible discrepancy)
+- **Rough carpet** (wheel slip): $|\omega_{\mathrm{enc}} - \omega_{\mathrm{imu}}| = 0.05$–0.15 rad/s (significant discrepancy)
+
+When cumulative discrepancy is high, process noise $Q_\theta$ is increased (Section 2.8), reducing filter confidence in dead-reckoned heading and allowing sensor updates to correct it more aggressively.
 
 #### 4.2 Gyroscope Drift Characterization
 
