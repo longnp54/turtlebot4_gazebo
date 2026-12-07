@@ -54,7 +54,10 @@ class MultiSensorEKF(Node):
         self.declare_parameter('adaptive_blend_alpha', 0.15)
         self.declare_parameter('confidence_ema_alpha', 0.35)
         self.declare_parameter('lidar_confidence_cap', 1.0)
-        self.declare_parameter('amcl_topic', '/amcl_pose')
+        # Nguồn vị trí tuyệt đối (map frame) để sửa drift của odom:
+        #   - chế độ SLAM: slam_toolbox publish '/pose'
+        #   - chế độ localization (AMCL): đổi thành '/amcl_pose'
+        self.declare_parameter('amcl_topic', '/pose')
         self.declare_parameter('lidar_base_noise', 0.10)
         self.declare_parameter('lidar_conf_threshold', 0.3)
 
@@ -111,11 +114,12 @@ class MultiSensorEKF(Node):
         self._lidar_base_noise = float(self.get_parameter('lidar_base_noise').value) ** 2
         self._lidar_conf_threshold = float(self.get_parameter('lidar_conf_threshold').value)
 
-        # AMCL dùng RELIABLE + TRANSIENT_LOCAL (latched)
+        # RELIABLE + VOLATILE: tương thích cả với slam_toolbox (/pose, volatile)
+        # lẫn AMCL (/amcl_pose, transient_local).
         amcl_qos = QoSProfile(
-            depth=1,
+            depth=10,
             reliability=ReliabilityPolicy.RELIABLE,
-            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            durability=DurabilityPolicy.VOLATILE,
             history=HistoryPolicy.KEEP_LAST,
         )
 

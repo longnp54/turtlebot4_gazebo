@@ -60,12 +60,12 @@ def generate_launch_description():
         parameters=[{'use_sim_time': True}],
         arguments=[[
             '/world/', LaunchConfiguration('world'),
-            '/model/turtlebot4/link/imu_link/sensor/imu/imu',
+            '/model/turtlebot4/link/base_link/sensor/imu/imu',
             '@sensor_msgs/msg/Imu[gz.msgs.IMU',
         ]],
         remappings=[(
             ['/world/', LaunchConfiguration('world'),
-             '/model/turtlebot4/link/imu_link/sensor/imu/imu'],
+             '/model/turtlebot4/link/base_link/sensor/imu/imu'],
             '/imu',
         )],
     )
